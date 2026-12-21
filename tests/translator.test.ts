@@ -50,6 +50,23 @@ describe('Anthropic to OpenAI translation', () => {
     expect(result.messages[3]).toEqual({ role: 'tool', tool_call_id: 'call_1', content: '20°C' });
     expect(result.tools?.[0].function.parameters).toEqual({ type: 'object' });
   });
+
+  it('preserves multiple assistant tool calls for parallel-capable models', () => {
+    const result = translateAnthropicToOpenAI({
+      model: 'sonnet',
+      max_tokens: 100,
+      messages: [{
+        role: 'assistant',
+        content: [
+          { type: 'tool_use', id: 'call_1', name: 'weather', input: { city: 'Paris' } },
+          { type: 'tool_use', id: 'call_2', name: 'calendar', input: { day: 'Monday' } },
+        ],
+      }],
+    });
+
+    expect(result.messages[0].tool_calls).toHaveLength(2);
+    expect(result.messages[0].tool_calls?.map((call) => call.id)).toEqual(['call_1', 'call_2']);
+  });
 });
 
 describe('OpenAI to Anthropic translation', () => {

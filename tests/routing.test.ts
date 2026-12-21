@@ -91,6 +91,47 @@ describe('account pool routing', () => {
     expect((await result.response.text()).trim()).toBe('data: {"id":"ok"}');
   });
 
+  it('retries a successful response with invalid tool JSON', async () => {
+    let calls = 0;
+    const router = new AccountPoolRouter(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response(JSON.stringify({
+          id: 'invalid-tool',
+          choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [{ function: { arguments: '{invalid' } }] } }],
+        }), { headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify(standardResponse), { headers: { 'content-type': 'application/json' } });
+    });
+
+    const result = await router.complete(
+      { model: 'haiku', messages: [{ role: 'user', content: 'Bonjour' }], max_tokens: 10 },
+      env,
+    );
+    expect(calls).toBe(2);
+    expect(result.response.ok).toBe(true);
+  });
+
+  it('retries a truncated successful response', async () => {
+    let calls = 0;
+    const router = new AccountPoolRouter(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response(JSON.stringify({ id: 'truncated', choices: [{ finish_reason: 'length', message: { content: 'partial' } }] }), {
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify(standardResponse), { headers: { 'content-type': 'application/json' } });
+    });
+
+    const result = await router.complete(
+      { model: 'haiku', messages: [{ role: 'user', content: 'Bonjour' }], max_tokens: 10 },
+      env,
+    );
+    expect(calls).toBe(2);
+    expect(result.response.ok).toBe(true);
+  });
+
   it('rejects a second reservation when an RPM limit is reached', () => {
     const limited: ProviderAccount = { ...accounts[0], limits: { rpm: 1 } };
     const store = new InMemoryQuotaStore();
