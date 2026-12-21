@@ -1,0 +1,4 @@
+ACCESS_TOKEN=test-token-change-me
+OPENAI_API_KEY=replace-with-a-provider-key
+OPENAI_BASE_URL=https://api.openai.com/v1
+DEFAULT_MODEL=openai/gpt-4o-mini
