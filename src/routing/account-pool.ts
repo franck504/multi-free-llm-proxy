@@ -1,4 +1,5 @@
 import { OpenAICompatibleProvider } from '../providers/openai-compatible';
+import { capMaxTokens, resolveModelRoutes } from '../models/registry';
 import type { OpenAIChatRequest } from '../types/openai';
 import { DurableObjectQuotaBackend, InMemoryQuotaBackend, type QuotaBackend } from './quota-backend';
 import type { PoolEnvironment, ProviderAccount, QuotaAccount, QuotaHints, RoutedResponse } from './types';
@@ -170,6 +171,7 @@ export class AccountPoolRouter {
     const accounts = parseAccounts(env);
     const quota: QuotaBackend = env.QUOTA ? new DurableObjectQuotaBackend(env.QUOTA) : this.localQuota;
     const quotaAccounts: QuotaAccount[] = accounts.map(({ id, status, limits }) => ({ id, status, limits }));
+    const routes = resolveModelRoutes(request.model, request);
     const maxAttempts = Math.min(accounts.length, Math.floor(numberOr(env.MAX_ATTEMPTS, 3)));
     const excluded = new Set<string>();
     const estimatedTokens = estimateTokens(request);
@@ -179,7 +181,21 @@ export class AccountPoolRouter {
     let retryAfter = 1;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      const selected = await quota.reserve(quotaAccounts, request.model, estimatedTokens, excluded);
+      let selected: Awaited<ReturnType<QuotaBackend['reserve']>> = null;
+      let route = routes[0];
+      for (const candidateRoute of routes) {
+        const eligibleAccounts = candidateRoute.provider
+          ? quotaAccounts.filter((candidate) => {
+            const provider = accounts.find((account) => account.id === candidate.id)?.provider;
+            return provider === candidateRoute.provider || provider === 'openai-compatible';
+          })
+          : quotaAccounts;
+        selected = await quota.reserve(eligibleAccounts, candidateRoute.upstreamModel, estimatedTokens, excluded);
+        if (selected) {
+          route = candidateRoute;
+          break;
+        }
+      }
       if (!selected) throw new PoolExhaustedError(retryAfter);
       const account = accounts.find((candidate) => candidate.id === selected.accountId);
       if (!account) throw new PoolExhaustedError(retryAfter);
@@ -194,7 +210,7 @@ export class AccountPoolRouter {
 
       let result: Awaited<ReturnType<OpenAICompatibleProvider['complete']>>;
       try {
-        result = await provider.complete(request, signal);
+        result = await provider.complete(capMaxTokens({ ...request, model: route.upstreamModel }, route.capabilities), signal);
       } catch (error) {
         await quota.markFailure(selected.reservation);
         if (attempt === maxAttempts) throw error;
