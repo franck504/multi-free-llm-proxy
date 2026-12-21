@@ -8,6 +8,7 @@ export type ModelCapabilities = {
   structuredJson?: boolean;
   streaming: boolean;
   parallelToolCalls?: boolean;
+  unsupportedParameters?: Array<'temperature' | 'top_p' | 'top_k'>;
 };
 
 export type ModelSpec = {
@@ -34,11 +35,11 @@ const textOnly = {
 export const MODEL_REGISTRY: Record<string, ModelSpec> = {
   'gemini-3.8-flash': {
     id: 'gemini-3.8-flash', provider: 'gemini-ai-studio', enabled: true,
-    capabilities: { vision: true, tools: true, streaming: true },
+    capabilities: { vision: true, tools: true, streaming: true, unsupportedParameters: ['temperature', 'top_p', 'top_k'] },
   },
   'gemini-3.5-flash-lite': {
     id: 'gemini-3.5-flash-lite', provider: 'gemini-ai-studio', enabled: true,
-    capabilities: { vision: true, tools: true, streaming: true },
+    capabilities: { vision: true, tools: true, streaming: true, unsupportedParameters: ['temperature', 'top_p', 'top_k'] },
   },
   'openai/gpt-oss-20b': {
     id: 'openai/gpt-oss-20b', provider: 'groq', enabled: true,
@@ -123,6 +124,13 @@ export function resolveModelRoutes(model: string, request: OpenAIChatRequest): M
 export function capMaxTokens(request: OpenAIChatRequest, capabilities?: ModelCapabilities): OpenAIChatRequest {
   if (!capabilities?.maxOutputTokens || request.max_tokens === undefined || request.max_tokens <= capabilities.maxOutputTokens) return request;
   return { ...request, max_tokens: capabilities.maxOutputTokens };
+}
+
+export function sanitizeProviderParameters(request: OpenAIChatRequest, capabilities?: ModelCapabilities): OpenAIChatRequest {
+  if (!capabilities?.unsupportedParameters?.length) return request;
+  const sanitized = { ...request };
+  for (const parameter of capabilities.unsupportedParameters) delete sanitized[parameter];
+  return sanitized;
 }
 
 export function modelRegistry(): ModelSpec[] {

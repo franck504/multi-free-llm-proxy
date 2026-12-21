@@ -119,6 +119,7 @@ export function translateAnthropicToOpenAI(request: AnthropicMessagesRequest): O
     max_tokens: request.max_tokens,
     temperature: request.temperature,
     top_p: request.top_p,
+    top_k: request.top_k,
     stop: request.stop_sequences,
     tools: toolsToOpenAI(request.tools),
     stream: request.stream === true,

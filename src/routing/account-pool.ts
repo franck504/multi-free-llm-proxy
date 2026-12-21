@@ -1,5 +1,5 @@
 import { OpenAICompatibleProvider } from '../providers/openai-compatible';
-import { capMaxTokens, resolveModelRoutes } from '../models/registry';
+import { capMaxTokens, resolveModelRoutes, sanitizeProviderParameters } from '../models/registry';
 import type { OpenAIChatRequest } from '../types/openai';
 import { DurableObjectQuotaBackend, InMemoryQuotaBackend, type QuotaBackend } from './quota-backend';
 import type { PoolEnvironment, ProviderAccount, QuotaAccount, QuotaHints, RoutedResponse } from './types';
@@ -235,7 +235,11 @@ export class AccountPoolRouter {
 
       let result: Awaited<ReturnType<OpenAICompatibleProvider['complete']>>;
       try {
-        result = await provider.complete(capMaxTokens({ ...request, model: route.upstreamModel }, route.capabilities), signal);
+        const providerRequest = sanitizeProviderParameters(
+          capMaxTokens({ ...request, model: route.upstreamModel }, route.capabilities),
+          route.capabilities,
+        );
+        result = await provider.complete(providerRequest, signal);
       } catch (error) {
         await quota.markFailure(selected.reservation);
         if (attempt === maxAttempts) throw error;

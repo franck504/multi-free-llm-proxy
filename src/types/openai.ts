@@ -36,6 +36,7 @@ export type OpenAIChatRequest = {
   max_tokens?: number;
   temperature?: number;
   top_p?: number;
+  top_k?: number;
   stop?: string[];
   tools?: OpenAITool[];
   tool_choice?: OpenAIToolChoice;
