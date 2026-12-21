@@ -29,5 +29,7 @@ export async function upstreamError(response: Response): Promise<Response> {
   } catch {
     // Keep the generic message: upstream errors must not leak raw response bodies.
   }
-  return anthropicError(response.status, message);
+  const retryAfter = response.headers.get('retry-after');
+  const seconds = retryAfter && Number.isFinite(Number(retryAfter)) ? Math.max(1, Math.ceil(Number(retryAfter))) : 1;
+  return anthropicError(response.status, message, errorTypeForStatus(response.status), seconds);
 }

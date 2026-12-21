@@ -13,7 +13,7 @@ L’étape 1 fournit un Worker Hono avec :
 - authentification de développement par `x-api-key` ou `Authorization: Bearer` ;
 - fournisseur OpenAI-compatible configurable par variables d’environnement.
 
-L’étape 2 ajoute un pool de comptes de développement avec sélection par marge de quota, réservation avant appel, limites RPM/RPD/TPM, cooldown sur 429, circuit breaker sur erreurs 5xx et bascule vers le compte suivant avant de répondre au client. Le Durable Object `QuotaDurableObject` fournit l’adaptateur de compteurs SQLite pour le déploiement Cloudflare.
+L’étape 2 ajoute un pool de comptes de développement avec sélection par marge de quota, réservation avant appel, limites RPM/RPD/TPM, cooldown sur 429, circuit breaker sur erreurs 5xx et bascule vers le compte suivant avant de répondre au client. En streaming, le premier fragment est tamponné jusqu’à `TTFT_TIMEOUT_MS` afin d’autoriser la bascule avant le premier octet envoyé. Le Durable Object `QuotaDurableObject` fournit l’adaptateur de compteurs SQLite pour le déploiement Cloudflare.
 
 ## Développement local
 

@@ -49,6 +49,7 @@ export type PoolEnvironment = {
   OPENAI_BASE_URL?: string;
   DEFAULT_MODEL?: string;
   MAX_ATTEMPTS?: string;
+  TTFT_TIMEOUT_MS?: string;
 };
 
 export type CompletionRequest = OpenAIChatRequest;

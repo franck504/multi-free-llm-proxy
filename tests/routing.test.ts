@@ -50,6 +50,29 @@ describe('account pool routing', () => {
     expect(result.response.ok).toBe(true);
   });
 
+  it('fails over on a slow first streaming fragment before returning the response', async () => {
+    let calls = 0;
+    const router = new AccountPoolRouter(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response(new ReadableStream<Uint8Array>({ start() {} }), {
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      }
+      return new Response(new TextEncoder().encode('data: {"id":"ok"}\n\n'), {
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    });
+
+    const result = await router.complete(
+      { model: 'sonnet', stream: true, messages: [{ role: 'user', content: 'Bonjour' }], max_tokens: 10 },
+      { ...env, TTFT_TIMEOUT_MS: '5' },
+    );
+    expect(calls).toBe(2);
+    expect(result.accountId).toBe('openrouter-a');
+    expect((await result.response.text()).trim()).toBe('data: {"id":"ok"}');
+  });
+
   it('rejects a second reservation when an RPM limit is reached', () => {
     const limited: ProviderAccount = { ...accounts[0], limits: { rpm: 1 } };
     const store = new InMemoryQuotaStore();

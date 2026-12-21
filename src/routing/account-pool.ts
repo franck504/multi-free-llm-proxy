@@ -10,6 +10,13 @@ export class PoolExhaustedError extends Error {
   }
 }
 
+export class FirstTokenTimeoutError extends Error {
+  constructor() {
+    super('The upstream provider did not send a first token before the TTFT limit');
+    this.name = 'FirstTokenTimeoutError';
+  }
+}
+
 function numberOr(value: string | undefined, fallback: number) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
@@ -61,6 +68,59 @@ function retryAfterSeconds(response: Response) {
   return Number.isNaN(date) ? 1 : Math.max(1, Math.ceil((date - Date.now()) / 1000));
 }
 
+async function bufferFirstChunk(response: Response, timeoutMs: number): Promise<Response> {
+  if (!response.body) throw new FirstTokenTimeoutError();
+  const reader = response.body.getReader();
+  let first: ReadableStreamReadResult<Uint8Array>;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    first = await Promise.race([
+      reader.read(),
+      new Promise<ReadableStreamReadResult<Uint8Array>>((_, reject) => {
+        timer = setTimeout(() => reject(new FirstTokenTimeoutError()), timeoutMs);
+      }),
+    ]);
+  } catch (error) {
+    await reader.cancel();
+    reader.releaseLock();
+    throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  if (first.done || !first.value) {
+    reader.releaseLock();
+    throw new FirstTokenTimeoutError();
+  }
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(first.value);
+      void (async () => {
+        try {
+          while (true) {
+            const next = await reader.read();
+            if (next.done) break;
+            if (next.value) controller.enqueue(next.value);
+          }
+          controller.close();
+        } catch (error) {
+          controller.error(error);
+        } finally {
+          reader.releaseLock();
+        }
+      })();
+    },
+    cancel() {
+      void reader.cancel();
+    },
+  });
+  return new Response(stream, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
+}
+
 export class AccountPoolRouter {
   private readonly quota = new InMemoryQuotaStore();
 
@@ -103,6 +163,15 @@ export class AccountPoolRouter {
 
       lastResponse = result.response;
       if (result.response.ok) {
+        if (request.stream) {
+          try {
+            result = { ...result, response: await bufferFirstChunk(result.response, numberOr(env.TTFT_TIMEOUT_MS, 15_000)) };
+          } catch (error) {
+            this.quota.markFailure(selected.reservation);
+            if (attempt === maxAttempts) throw error;
+            continue;
+          }
+        }
         this.quota.markSuccess(selected.reservation);
         return { response: result.response, provider: lastProvider, accountId: lastAccountId, attempts: attempt };
       }
