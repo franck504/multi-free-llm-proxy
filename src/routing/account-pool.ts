@@ -1,8 +1,9 @@
 import { OpenAICompatibleProvider } from '../providers/openai-compatible';
 import { capMaxTokens, resolveModelRoutes, sanitizeProviderParameters } from '../models/registry';
+import { parseAccounts } from './account-config';
 import type { OpenAIChatRequest } from '../types/openai';
 import { DurableObjectQuotaBackend, InMemoryQuotaBackend, type QuotaBackend } from './quota-backend';
-import type { PoolEnvironment, ProviderAccount, QuotaAccount, QuotaHints, RoutedResponse } from './types';
+import type { PoolEnvironment, QuotaAccount, QuotaHints, RoutedResponse } from './types';
 
 export class PoolExhaustedError extends Error {
   constructor(readonly retryAfterSeconds = 1) {
@@ -21,39 +22,6 @@ export class FirstTokenTimeoutError extends Error {
 function numberOr(value: string | undefined, fallback: number) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
-
-function parseAccounts(env: PoolEnvironment): ProviderAccount[] {
-  if (env.ACCOUNT_POOL_JSON) {
-    try {
-      const parsed = JSON.parse(env.ACCOUNT_POOL_JSON) as Array<Partial<ProviderAccount>>;
-      const accounts = parsed
-        .filter((account) => typeof account.id === 'string' && typeof account.apiKey === 'string')
-        .map((account) => ({
-          id: account.id!,
-          provider: account.provider ?? 'openai-compatible',
-          email: account.email,
-          apiKey: account.apiKey!,
-          baseUrl: account.baseUrl ?? env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
-          status: account.status ?? 'active',
-          limits: account.limits,
-        }));
-      if (accounts.length > 0) return accounts;
-    } catch {
-      // Invalid pool configuration falls back to the single development account below.
-    }
-  }
-
-  if (!env.OPENAI_API_KEY) return [];
-  return [
-    {
-      id: 'default',
-      provider: 'openai-compatible',
-      apiKey: env.OPENAI_API_KEY,
-      baseUrl: env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
-      status: 'active',
-    },
-  ];
 }
 
 function estimateTokens(request: OpenAIChatRequest) {

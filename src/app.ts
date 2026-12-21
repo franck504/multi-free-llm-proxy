@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { anthropicError, upstreamError } from './http/errors';
 import { AccountPoolRouter, PoolExhaustedError } from './routing/account-pool';
+import { AccountConfigError } from './routing/account-config';
 import { translateOpenAIStreamToAnthropic } from './streaming/openai-to-anthropic';
 import { translateAnthropicToOpenAI } from './translator/anthropic-to-openai';
 import { translateOpenAIToAnthropic } from './translator/openai-to-anthropic';
@@ -82,6 +83,7 @@ export function createApp(options: AppOptions = {}) {
       if (error instanceof PoolExhaustedError) {
         return anthropicError(429, error.message, 'rate_limit_error', error.retryAfterSeconds);
       }
+      if (error instanceof AccountConfigError) return anthropicError(500, 'Invalid account pool configuration');
       return anthropicError(502, 'Unable to reach the upstream provider');
     }
 
