@@ -63,6 +63,8 @@ export type PoolEnvironment = {
   DB?: D1Database;
   MASTER_KEY?: string;
   ADMIN_PASSWORD_HASH?: string;
+  SESSION_SECRET?: string;
+  ADMIN_SESSION_TTL_SECONDS?: string;
 };
 
 export type CompletionRequest = OpenAIChatRequest;
