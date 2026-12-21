@@ -105,6 +105,31 @@ function quotaHints(response: Response): QuotaHints {
   return hints;
 }
 
+async function needsModelRetry(response: Response) {
+  try {
+    const payload = (await response.clone().json()) as {
+      choices?: Array<{
+        finish_reason?: string | null;
+        message?: { tool_calls?: Array<{ function?: { arguments?: string } }> };
+      }>;
+    };
+    return Boolean(payload.choices?.some((choice) => {
+      if (choice.finish_reason === 'length') return true;
+      return choice.message?.tool_calls?.some((call) => {
+        if (typeof call.function?.arguments !== 'string') return true;
+        try {
+          JSON.parse(call.function.arguments || '{}');
+          return false;
+        } catch {
+          return true;
+        }
+      }) ?? false;
+    }));
+  } catch {
+    return false;
+  }
+}
+
 async function bufferFirstChunk(response: Response, timeoutMs: number): Promise<Response> {
   if (!response.body) throw new FirstTokenTimeoutError();
   const reader = response.body.getReader();
@@ -221,6 +246,10 @@ export class AccountPoolRouter {
       const hints = quotaHints(result.response);
       if (Object.keys(hints).length > 0) await quota.recalibrate(selected.reservation, hints);
       if (result.response.ok) {
+        if (!request.stream && await needsModelRetry(result.response)) {
+          await quota.markFailure(selected.reservation);
+          if (attempt < maxAttempts) continue;
+        }
         if (request.stream) {
           try {
             result = { ...result, response: await bufferFirstChunk(result.response, numberOr(env.TTFT_TIMEOUT_MS, 15_000)) };
