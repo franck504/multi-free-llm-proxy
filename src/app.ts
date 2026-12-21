@@ -161,6 +161,7 @@ export function createApp(options: AppOptions = {}) {
       headers.set('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
       headers.set('x-content-type-options', 'nosniff');
       headers.set('referrer-policy', 'no-referrer');
+      headers.set('cache-control', 'no-store');
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
     });
   };
@@ -181,6 +182,7 @@ export function createApp(options: AppOptions = {}) {
   const adminSession = async (request: Request, env: Env) => verifyAdminSession(cookieValue(request), env.SESSION_SECRET ?? '');
 
   app.post('/admin/login', async (c) => {
+    c.header('cache-control', 'no-store');
     const body = await c.req.json().catch(() => null) as { password?: unknown } | null;
     if (!envValue(body?.password) || !c.env.ADMIN_PASSWORD_HASH || !c.env.SESSION_SECRET) {
       return c.json({ error: 'Invalid credentials' }, 401);
@@ -195,6 +197,7 @@ export function createApp(options: AppOptions = {}) {
   });
 
   app.use('/admin/*', async (c, next) => {
+    c.header('cache-control', 'no-store');
     if (c.req.path === '/admin/login') return next();
     const session = await adminSession(c.req.raw, c.env);
     if (!session) return c.json({ error: 'Admin authentication required' }, 401);

@@ -33,6 +33,7 @@ describe('admin routes', () => {
       body: JSON.stringify({ password: 'admin-password' }),
     }, env);
     expect(login.status).toBe(200);
+    expect(login.headers.get('cache-control')).toBe('no-store');
     const { csrfToken } = await login.json() as { csrfToken: string };
     const cookie = login.headers.get('set-cookie');
     expect(cookie).toContain('admin_session=');
