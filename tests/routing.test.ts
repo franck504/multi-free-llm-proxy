@@ -68,6 +68,30 @@ describe('account pool routing', () => {
     expect(result.response.ok).toBe(true);
   });
 
+  it('moves to the next model in an alias chain after a model-level 5xx', async () => {
+    const requests: string[] = [];
+    let calls = 0;
+    const router = new AccountPoolRouter(async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      requests.push(body.model);
+      calls += 1;
+      if (calls === 1) return new Response('model overloaded', { status: 503 });
+      return new Response(JSON.stringify(standardResponse));
+    });
+    const routedAccounts = [
+      { ...accounts[0], id: 'gemini-a', provider: 'gemini-ai-studio', baseUrl: 'https://gemini.example/v1' },
+      { ...accounts[0], id: 'groq-a', provider: 'groq' },
+    ];
+
+    const result = await router.complete(
+      { model: 'opus', messages: [{ role: 'user', content: 'Bonjour' }], max_tokens: 10 },
+      { ...env, MAX_ATTEMPTS: '2', ACCOUNT_POOL_JSON: JSON.stringify(routedAccounts) },
+    );
+
+    expect(result.accountId).toBe('groq-a');
+    expect(requests).toEqual(['gemini-3.8-flash', 'openai/gpt-oss-120b']);
+  });
+
   it('fails over on a slow first streaming fragment before returning the response', async () => {
     let calls = 0;
     const router = new AccountPoolRouter(async () => {

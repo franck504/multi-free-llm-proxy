@@ -167,6 +167,7 @@ export class AccountPoolRouter {
     const routes = resolveModelRoutes(request.model, request);
     const maxAttempts = Math.min(accounts.length, Math.floor(numberOr(env.MAX_ATTEMPTS, 3)));
     const excluded = new Set<string>();
+    const excludedModels = new Set<string>();
     const estimatedTokens = estimateTokens(request);
     let lastResponse: Response | undefined;
     let lastProvider = 'openai-compatible';
@@ -177,6 +178,7 @@ export class AccountPoolRouter {
       let selected: Awaited<ReturnType<QuotaBackend['reserve']>> = null;
       let route = routes[0];
       for (const candidateRoute of routes) {
+        if (excludedModels.has(candidateRoute.upstreamModel)) continue;
         const eligibleAccounts = candidateRoute.provider
           ? quotaAccounts.filter((candidate) => {
             const provider = accounts.find((account) => account.id === candidate.id)?.provider;
@@ -242,6 +244,7 @@ export class AccountPoolRouter {
         retryAfter = retryAfterSeconds(result.response);
         await quota.markRateLimited(selected.reservation, retryAfter * 1_000);
       } else if (result.response.status >= 500) {
+        excludedModels.add(route.upstreamModel);
         await quota.markFailure(selected.reservation);
       } else {
         return { response: result.response, provider: lastProvider, accountId: lastAccountId, attempts: attempt };
