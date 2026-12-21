@@ -3,6 +3,7 @@ node_modules/
 dist/
 coverage/
 .wrangler/
+backups/
 
 # Local secrets
 .env

@@ -35,3 +35,7 @@ Le fichier `.dev.vars` est local et ignoré par Git. Il doit contenir un vrai je
 Les variables principales sont `ACCESS_TOKEN`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `DEFAULT_MODEL`, `MAX_ATTEMPTS` et, pour le pool de développement, `ACCOUNT_POOL_JSON`. Le fournisseur est appelé sur `baseUrl/chat/completions`.
 
 Le cahier des charges et les fichiers de pilotage sont conservés hors de ce dépôt, dans le dossier parent partagé avec les agents.
+
+## Sauvegardes
+
+La procédure de sauvegarde D1 et de conservation de `MASTER_KEY` se trouve dans [docs/BACKUP.md](docs/BACKUP.md). Un export local peut être généré avec `./scripts/backup-d1.sh --local`; les dumps restent dans `backups/`, un dossier ignoré par Git.
