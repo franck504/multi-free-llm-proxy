@@ -5,3 +5,12 @@ compatibility_date = "2026-12-21"
 [vars]
 DEFAULT_MODEL = "openai/gpt-4o-mini"
 OPENAI_BASE_URL = "https://api.openai.com/v1"
+
+[durable_objects]
+bindings = [
+  { name = "QUOTA", class_name = "QuotaDurableObject" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["QuotaDurableObject"]

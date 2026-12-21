@@ -2,3 +2,6 @@ ACCESS_TOKEN=test-token-change-me
 OPENAI_API_KEY=replace-with-a-provider-key
 OPENAI_BASE_URL=https://api.openai.com/v1
 DEFAULT_MODEL=openai/gpt-4o-mini
+MAX_ATTEMPTS=3
+# Optional stage-2 development pool. Keys are examples only and must be replaced locally.
+ACCOUNT_POOL_JSON=[{"id":"provider-a","provider":"openai-compatible","email":"a@example.test","apiKey":"replace-me-a","baseUrl":"https://api.openai.com/v1","limits":{"rpm":60,"rpd":1000,"tpm":100000}}]

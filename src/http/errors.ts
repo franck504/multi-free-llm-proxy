@@ -9,10 +9,15 @@ export function errorTypeForStatus(status: number): AnthropicErrorType {
   return 'invalid_request_error';
 }
 
-export function anthropicError(status: number, message: string, type = errorTypeForStatus(status)): Response {
+export function anthropicError(
+  status: number,
+  message: string,
+  type = errorTypeForStatus(status),
+  retryAfterSeconds = 1,
+): Response {
   const body: AnthropicErrorResponse = { type: 'error', error: { type, message } };
   const headers = new Headers({ 'content-type': 'application/json' });
-  if (status === 429) headers.set('retry-after', '1');
+  if (status === 429) headers.set('retry-after', String(Math.max(1, retryAfterSeconds)));
   return new Response(JSON.stringify(body), { status, headers });
 }
 

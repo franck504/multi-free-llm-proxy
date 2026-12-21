@@ -13,6 +13,8 @@ L’étape 1 fournit un Worker Hono avec :
 - authentification de développement par `x-api-key` ou `Authorization: Bearer` ;
 - fournisseur OpenAI-compatible configurable par variables d’environnement.
 
+L’étape 2 ajoute un pool de comptes de développement avec sélection par marge de quota, réservation avant appel, limites RPM/RPD/TPM, cooldown sur 429, circuit breaker sur erreurs 5xx et bascule vers le compte suivant avant de répondre au client. Le Durable Object `QuotaDurableObject` fournit l’adaptateur de compteurs SQLite pour le déploiement Cloudflare.
+
 ## Développement local
 
 Le projet utilise Node 24 via NVM dans l’environnement de développement.
@@ -30,6 +32,6 @@ Le fichier `.dev.vars` est local et ignoré par Git. Il doit contenir un vrai je
 
 ## Configuration du fournisseur
 
-Les variables principales sont `ACCESS_TOKEN`, `OPENAI_API_KEY`, `OPENAI_BASE_URL` et `DEFAULT_MODEL`. Le fournisseur est appelé sur `OPENAI_BASE_URL/chat/completions`.
+Les variables principales sont `ACCESS_TOKEN`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `DEFAULT_MODEL`, `MAX_ATTEMPTS` et, pour le pool de développement, `ACCOUNT_POOL_JSON`. Le fournisseur est appelé sur `baseUrl/chat/completions`.
 
 Le cahier des charges et les fichiers de pilotage sont conservés hors de ce dépôt, dans le dossier parent partagé avec les agents.

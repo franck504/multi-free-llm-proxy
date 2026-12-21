@@ -1,23 +1,20 @@
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { anthropicError, upstreamError } from './http/errors';
-import { OpenAICompatibleProvider, type ProviderClient } from './providers/openai-compatible';
+import { AccountPoolRouter, PoolExhaustedError } from './routing/account-pool';
 import { translateOpenAIStreamToAnthropic } from './streaming/openai-to-anthropic';
 import { translateAnthropicToOpenAI } from './translator/anthropic-to-openai';
 import { translateOpenAIToAnthropic } from './translator/openai-to-anthropic';
 import type { AnthropicMessagesRequest, AnthropicResponse } from './types/anthropic';
 import type { OpenAIChatResponse } from './types/openai';
+import type { PoolEnvironment } from './routing/types';
 
-export type Env = {
+export type Env = PoolEnvironment & {
   ACCESS_TOKEN?: string;
-  OPENAI_API_KEY?: string;
-  OPENAI_BASE_URL?: string;
-  DEFAULT_MODEL?: string;
 };
 
 export type AppOptions = {
   fetchImpl?: typeof fetch;
-  providerFactory?: (env: Env, fetchImpl?: typeof fetch) => ProviderClient;
 };
 
 function bearerOrApiKey(request: Request): string | undefined {
@@ -33,14 +30,6 @@ function hasValidAccess(request: Request, env: Env): boolean {
   return Boolean(configured && bearerOrApiKey(request) === configured);
 }
 
-function defaultProvider(env: Env, fetchImpl?: typeof fetch): ProviderClient {
-  return new OpenAICompatibleProvider({
-    baseUrl: env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
-    apiKey: env.OPENAI_API_KEY ?? '',
-    fetchImpl,
-  });
-}
-
 function jsonRequestBody(value: unknown): AnthropicMessagesRequest | null {
   if (!value || typeof value !== 'object') return null;
   const body = value as Partial<AnthropicMessagesRequest>;
@@ -50,6 +39,7 @@ function jsonRequestBody(value: unknown): AnthropicMessagesRequest | null {
 
 export function createApp(options: AppOptions = {}) {
   const app = new Hono<{ Bindings: Env }>();
+  const poolRouter = new AccountPoolRouter(options.fetchImpl);
 
   app.get('/health', (c) => c.json({ status: 'ok', service: 'multi-free-llm-proxy' }));
 
@@ -84,18 +74,21 @@ export function createApp(options: AppOptions = {}) {
     const body = jsonRequestBody(await c.req.json().catch(() => null));
     if (!body) return anthropicError(400, 'Request must include model, messages, and max_tokens');
 
-    const provider = (options.providerFactory ?? defaultProvider)(c.env, options.fetchImpl);
     const upstreamRequest = translateAnthropicToOpenAI(body);
-    let providerResult: Awaited<ReturnType<ProviderClient['complete']>>;
+    let providerResult: Awaited<ReturnType<AccountPoolRouter['complete']>>;
     try {
-      providerResult = await provider.complete(upstreamRequest, c.req.raw.signal);
-    } catch {
+      providerResult = await poolRouter.complete(upstreamRequest, c.env, c.req.raw.signal);
+    } catch (error) {
+      if (error instanceof PoolExhaustedError) {
+        return anthropicError(429, error.message, 'rate_limit_error', error.retryAfterSeconds);
+      }
       return anthropicError(502, 'Unable to reach the upstream provider');
     }
 
     const headers = new Headers({
       'x-proxy-provider': providerResult.provider,
-      'x-proxy-attempts': '1',
+      'x-proxy-account': providerResult.accountId,
+      'x-proxy-attempts': String(providerResult.attempts),
     });
     if (!providerResult.response.ok) {
       const error = await upstreamError(providerResult.response);
@@ -106,7 +99,8 @@ export function createApp(options: AppOptions = {}) {
     if (body.stream) {
       if (!providerResult.response.body) return anthropicError(502, 'Provider returned an empty stream');
       c.header('x-proxy-provider', providerResult.provider);
-      c.header('x-proxy-attempts', '1');
+      c.header('x-proxy-account', providerResult.accountId);
+      c.header('x-proxy-attempts', String(providerResult.attempts));
       return streamSSE(c, async (stream) => {
         for await (const event of translateOpenAIStreamToAnthropic(providerResult.response, body.model)) {
           await stream.writeSSE({ event: event.event, data: JSON.stringify(event.data) });
