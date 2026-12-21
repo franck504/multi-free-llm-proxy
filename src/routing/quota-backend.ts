@@ -1,5 +1,6 @@
 import { InMemoryQuotaStore } from './in-memory-quota';
 import type { GlobalQuotaLimits, QuotaAccount, QuotaHints, QuotaReservation, QuotaStatus } from './types';
+import type { UsageRecord } from './usage';
 
 export type QuotaBackend = {
   reserve(
@@ -15,6 +16,7 @@ export type QuotaBackend = {
   markInvalid(reservation: QuotaReservation): Promise<void>;
   recalibrate(reservation: QuotaReservation, hints: QuotaHints): Promise<void>;
   status(accounts: QuotaAccount[], model: string): Promise<QuotaStatus[]>;
+  recordUsage(record: UsageRecord): Promise<void>;
 };
 
 export class InMemoryQuotaBackend implements QuotaBackend {
@@ -49,6 +51,10 @@ export class InMemoryQuotaBackend implements QuotaBackend {
   async status(accounts: QuotaAccount[], model: string) {
     return this.store.status(accounts, model);
   }
+
+  async recordUsage(_record: UsageRecord) {
+    // Local development has no durable flush target; production uses the DO below.
+  }
 }
 
 type DurableOperation =
@@ -58,7 +64,8 @@ type DurableOperation =
   | { op: 'mark_failure'; reservation: QuotaReservation }
   | { op: 'mark_invalid'; reservation: QuotaReservation }
   | { op: 'recalibrate'; reservation: QuotaReservation; hints: QuotaHints }
-  | { op: 'status'; accounts: QuotaAccount[]; model: string };
+  | { op: 'status'; accounts: QuotaAccount[]; model: string }
+  | { op: 'record_usage'; record: UsageRecord };
 
 export class DurableObjectQuotaBackend implements QuotaBackend {
   private readonly stub: DurableObjectStub;
@@ -110,5 +117,9 @@ export class DurableObjectQuotaBackend implements QuotaBackend {
 
   status(accounts: QuotaAccount[], model: string) {
     return this.call<QuotaStatus[]>({ op: 'status', accounts, model });
+  }
+
+  async recordUsage(record: UsageRecord) {
+    await this.call<null>({ op: 'record_usage', record });
   }
 }

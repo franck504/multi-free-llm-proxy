@@ -4,6 +4,7 @@ import { parseAccounts } from './account-config';
 import type { OpenAIChatRequest } from '../types/openai';
 import { DurableObjectQuotaBackend, InMemoryQuotaBackend, type QuotaBackend } from './quota-backend';
 import type { PoolEnvironment, QuotaAccount, QuotaHints, RoutedResponse } from './types';
+import type { UsageRecord } from './usage';
 
 export class PoolExhaustedError extends Error {
   constructor(readonly retryAfterSeconds = 1) {
@@ -181,6 +182,7 @@ export class AccountPoolRouter {
     let lastResponse: Response | undefined;
     let lastProvider = 'openai-compatible';
     let lastAccountId = 'none';
+    let lastModel = request.model;
     let retryAfter = 1;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -211,6 +213,7 @@ export class AccountPoolRouter {
       });
       lastAccountId = account.id;
       lastProvider = account.provider;
+      lastModel = route.upstreamModel;
 
       let result: Awaited<ReturnType<OpenAICompatibleProvider['complete']>>;
       try {
@@ -243,11 +246,11 @@ export class AccountPoolRouter {
           }
         }
         await quota.markSuccess(selected.reservation);
-        return { response: result.response, provider: lastProvider, accountId: lastAccountId, attempts: attempt };
+        return { response: result.response, provider: lastProvider, accountId: lastAccountId, modelId: lastModel, attempts: attempt };
       }
       if (result.response.status === 401 || result.response.status === 403) {
         await quota.markInvalid(selected.reservation);
-        return { response: result.response, provider: lastProvider, accountId: lastAccountId, attempts: attempt };
+        return { response: result.response, provider: lastProvider, accountId: lastAccountId, modelId: lastModel, attempts: attempt };
       }
       if (result.response.status === 429) {
         retryAfter = retryAfterSeconds(result.response);
@@ -256,12 +259,17 @@ export class AccountPoolRouter {
         excludedModels.add(route.upstreamModel);
         await quota.markFailure(selected.reservation);
       } else {
-        return { response: result.response, provider: lastProvider, accountId: lastAccountId, attempts: attempt };
+        return { response: result.response, provider: lastProvider, accountId: lastAccountId, modelId: lastModel, attempts: attempt };
       }
     }
 
-    if (lastResponse) return { response: lastResponse, provider: lastProvider, accountId: lastAccountId, attempts: maxAttempts };
+    if (lastResponse) return { response: lastResponse, provider: lastProvider, accountId: lastAccountId, modelId: lastModel, attempts: maxAttempts };
     throw new PoolExhaustedError(retryAfter);
+  }
+
+  async recordUsage(env: PoolEnvironment, record: UsageRecord) {
+    const quota: QuotaBackend = env.QUOTA ? new DurableObjectQuotaBackend(env.QUOTA) : this.localQuota;
+    await quota.recordUsage(record);
   }
 }
 

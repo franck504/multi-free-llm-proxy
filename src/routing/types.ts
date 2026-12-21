@@ -51,6 +51,7 @@ export type RoutedResponse = {
   response: Response;
   provider: string;
   accountId: string;
+  modelId?: string;
   attempts: number;
 };
 

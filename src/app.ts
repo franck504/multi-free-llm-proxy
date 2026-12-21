@@ -23,6 +23,7 @@ import { MODEL_ALIASES, modelRegistry } from './models/registry';
 import type { AnthropicMessagesRequest, AnthropicResponse } from './types/anthropic';
 import type { OpenAIChatResponse } from './types/openai';
 import type { PoolEnvironment, ProviderAccount } from './routing/types';
+import { usageHourStart, type UsageRecord } from './routing/usage';
 
 export type Env = PoolEnvironment & {
   ACCESS_TOKEN?: string;
@@ -59,6 +60,21 @@ async function recordEvent(env: Env, accountId: string | null, type: EventType, 
   } catch {
     // Observability must never make a proxy response fail.
   }
+}
+
+async function recordUsage(c: Context<{ Bindings: Env }>, router: AccountPoolRouter, env: Env, record: UsageRecord) {
+  const task = router.recordUsage(env, record).catch(() => undefined);
+  let executionCtx: { waitUntil(promise: Promise<unknown>): void } | undefined;
+  try {
+    executionCtx = c.executionCtx;
+  } catch {
+    executionCtx = undefined;
+  }
+  if (executionCtx) {
+    executionCtx.waitUntil(task);
+    return;
+  }
+  await task;
 }
 
 const ALLOWED_SETTINGS = new Set([
@@ -319,6 +335,7 @@ export function createApp(options: AppOptions = {}) {
     if (settings.emergency_stop === true) return anthropicError(503, 'Proxy emergency stop is active', 'overloaded_error');
 
     const upstreamRequest = translateAnthropicToOpenAI(body);
+    const inputTokens = Math.max(1, Math.ceil(JSON.stringify(body).length / 4));
     let providerResult: Awaited<ReturnType<AccountPoolRouter['complete']>>;
     try {
       const store = accountStore(c.env);
@@ -345,12 +362,32 @@ export function createApp(options: AppOptions = {}) {
       'x-proxy-attempts': String(providerResult.attempts),
     });
     if (!providerResult.response.ok) {
+      await recordUsage(c, poolRouter, c.env, {
+        hourStart: usageHourStart(),
+        accountId: providerResult.accountId,
+        modelId: providerResult.modelId ?? body.model,
+        requests: 1,
+        inputTokens,
+        outputTokens: 0,
+        errors: 1,
+        failovers: Math.max(0, providerResult.attempts - 1),
+      });
       const error = await upstreamError(providerResult.response);
       error.headers.forEach((value, key) => headers.set(key, value));
       return new Response(error.body, { status: error.status, headers });
     }
 
     if (body.stream) {
+      await recordUsage(c, poolRouter, c.env, {
+        hourStart: usageHourStart(),
+        accountId: providerResult.accountId,
+        modelId: providerResult.modelId ?? body.model,
+        requests: 1,
+        inputTokens,
+        outputTokens: 0,
+        errors: 0,
+        failovers: Math.max(0, providerResult.attempts - 1),
+      });
       if (!providerResult.response.body) return anthropicError(502, 'Provider returned an empty stream');
       c.header('x-proxy-provider', providerResult.provider);
       c.header('x-proxy-account', providerResult.accountId);
@@ -366,8 +403,28 @@ export function createApp(options: AppOptions = {}) {
     try {
       openAIResponse = (await providerResult.response.json()) as OpenAIChatResponse;
     } catch {
+      await recordUsage(c, poolRouter, c.env, {
+        hourStart: usageHourStart(),
+        accountId: providerResult.accountId,
+        modelId: providerResult.modelId ?? body.model,
+        requests: 1,
+        inputTokens,
+        outputTokens: 0,
+        errors: 1,
+        failovers: Math.max(0, providerResult.attempts - 1),
+      });
       return anthropicError(502, 'Provider returned invalid JSON');
     }
+    await recordUsage(c, poolRouter, c.env, {
+      hourStart: usageHourStart(),
+      accountId: providerResult.accountId,
+      modelId: providerResult.modelId ?? body.model,
+      requests: 1,
+      inputTokens: openAIResponse.usage?.prompt_tokens ?? inputTokens,
+      outputTokens: openAIResponse.usage?.completion_tokens ?? 0,
+      errors: 0,
+      failovers: Math.max(0, providerResult.attempts - 1),
+    });
     const response: AnthropicResponse = translateOpenAIToAnthropic(openAIResponse, body.model);
     headers.set('content-type', 'application/json');
     return new Response(JSON.stringify(response), { status: 200, headers });
