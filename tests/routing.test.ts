@@ -158,6 +158,59 @@ describe('account pool routing', () => {
     ).rejects.toBeInstanceOf(PoolExhaustedError);
   });
 
+  it('skips an account marked invalid', async () => {
+    const router = new AccountPoolRouter(async () => new Response(JSON.stringify(standardResponse)));
+    await expect(
+      router.complete(
+        { model: 'haiku', messages: [{ role: 'user', content: 'Bonjour' }], max_tokens: 10 },
+        { ...env, ACCOUNT_POOL_JSON: JSON.stringify([{ ...accounts[0], status: 'invalid' }]) },
+      ),
+    ).rejects.toBeInstanceOf(PoolExhaustedError);
+  });
+
+  it('falls back across providers in the alias chain', async () => {
+    const calls: string[] = [];
+    const multiProviderAccounts = [
+      { ...accounts[0], id: 'groq-a', provider: 'groq' },
+      { ...accounts[0], id: 'nvidia-a', provider: 'nvidia-nim', baseUrl: 'https://nvidia.example/v1' },
+      { ...accounts[1], id: 'openrouter-a', provider: 'openrouter' },
+    ];
+    let count = 0;
+    const router = new AccountPoolRouter(async (input, init) => {
+      calls.push(`${String(input)}:${JSON.parse(String(init?.body)).model}`);
+      count += 1;
+      if (count === 1) return new Response('temporary failure', { status: 503 });
+      return new Response(JSON.stringify(standardResponse));
+    });
+
+    const result = await router.complete(
+      { model: 'haiku', messages: [{ role: 'user', content: 'Bonjour' }], max_tokens: 10 },
+      { ...env, ACCOUNT_POOL_JSON: JSON.stringify(multiProviderAccounts) },
+    );
+
+    expect(result.accountId).toBe('nvidia-a');
+    expect(calls).toEqual([
+      'https://groq.example/v1/chat/completions:openai/gpt-oss-20b',
+      'https://nvidia.example/v1/chat/completions:nvidia/nemotron-3.5-lightning-30b-a3b',
+    ]);
+  });
+
+  it('routes explicit provider/model requests only to the selected provider', async () => {
+    const urls: string[] = [];
+    const router = new AccountPoolRouter(async (input, init) => {
+      urls.push(`${String(input)}:${JSON.parse(String(init?.body)).model}`);
+      return new Response(JSON.stringify(standardResponse));
+    });
+
+    const result = await router.complete(
+      { model: 'openrouter/prime-intellect/intellect-4:free', messages: [{ role: 'user', content: 'Bonjour' }], max_tokens: 10 },
+      env,
+    );
+
+    expect(result.accountId).toBe('openrouter-a');
+    expect(urls).toEqual(['https://openrouter.example/v1/chat/completions:prime-intellect/intellect-4:free']);
+  });
+
   it('does not reserve the same account twice under concurrent load', async () => {
     const concurrentAccounts = accounts.map((account) => ({ ...account, limits: { rpm: 1 } }));
     let calls = 0;
