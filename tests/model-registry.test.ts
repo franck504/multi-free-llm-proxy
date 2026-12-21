@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { capMaxTokens, resolveModelRoutes } from '../src/models/registry';
+import { capMaxTokens, resolveModelRoutes, sanitizeProviderParameters } from '../src/models/registry';
 import type { OpenAIChatRequest } from '../src/types/openai';
 
 const request: OpenAIChatRequest = {
@@ -40,5 +40,18 @@ describe('model registry', () => {
     const route = resolveModelRoutes('openrouter/prime-intellect/intellect-4:free', request)[0];
     const capped = capMaxTokens({ ...request, max_tokens: 200_000 }, route.capabilities);
     expect(capped.max_tokens).toBe(131_072);
+  });
+
+  it('removes parameters documented as unsupported by Gemini models', () => {
+    const route = resolveModelRoutes('gemini-ai-studio/gemini-3.8-flash', {
+      ...request,
+      temperature: 0.2,
+      top_p: 0.8,
+      top_k: 40,
+    })[0];
+    const sanitized = sanitizeProviderParameters({ ...request, temperature: 0.2, top_p: 0.8, top_k: 40 }, route.capabilities);
+    expect(sanitized.temperature).toBeUndefined();
+    expect(sanitized.top_p).toBeUndefined();
+    expect(sanitized.top_k).toBeUndefined();
   });
 });
