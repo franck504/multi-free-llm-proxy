@@ -4,6 +4,8 @@
     "lib": ["ES2022", "DOM"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact",
     "strict": true,
     "noEmit": true,
     "isolatedModules": true,
@@ -11,5 +13,5 @@
     "skipLibCheck": true,
     "types": ["@cloudflare/workers-types", "vitest/globals"]
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "vitest.config.ts"]
+  "include": ["src/**/*.ts", "tests/**/*.ts", "ui/**/*.tsx", "vite.config.ts", "vitest.config.ts"]
 }

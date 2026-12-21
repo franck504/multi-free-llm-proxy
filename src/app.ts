@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import type { Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { anthropicError, upstreamError } from './http/errors';
 import { AccountPoolRouter, PoolExhaustedError } from './routing/account-pool';
@@ -131,6 +132,13 @@ export function createApp(options: AppOptions = {}) {
   const poolRouter = new AccountPoolRouter(options.fetchImpl);
 
   app.get('/health', (c) => c.json({ status: 'ok', service: 'multi-free-llm-proxy' }));
+
+  const adminUi = (c: Context<{ Bindings: Env }>) => {
+    if (!c.env.ASSETS) return c.text('Admin UI assets are not configured', 503);
+    return c.env.ASSETS.fetch(new Request(new URL('/index.html', c.req.url)));
+  };
+  app.get('/admin', adminUi);
+  app.get('/admin/', adminUi);
 
   app.use('/v1/*', async (c, next) => {
     if (!await hasValidAccess(c.req.raw, c.env)) return c.json({ type: 'error', error: { type: 'authentication_error', message: 'Invalid access token' } }, 401);

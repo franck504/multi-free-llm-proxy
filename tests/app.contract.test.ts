@@ -82,4 +82,14 @@ describe('Anthropic SDK contract', () => {
     expect(response.status).toBe(500);
     expect(await response.text()).not.toContain('do-not-leak');
   });
+
+  it('serves the admin UI through the Cloudflare asset binding', async () => {
+    const app = createApp();
+    const response = await app.request('/admin', {}, {
+      ...env,
+      ASSETS: { fetch: async () => new Response('<html>admin</html>', { headers: { 'content-type': 'text/html' } }) } as any,
+    });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('admin');
+  });
 });

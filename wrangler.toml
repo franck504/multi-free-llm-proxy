@@ -6,11 +6,16 @@ compatibility_date = "2026-12-21"
 DEFAULT_MODEL = "openai/gpt-4o-mini"
 OPENAI_BASE_URL = "https://api.openai.com/v1"
 
-# Create the database first with `wrangler d1 create multi-free-llm-proxy`,
-# then add its generated database_id here before deployment.
+[assets]
+directory = "./dist/admin"
+binding = "ASSETS"
+
+# `local` keeps Wrangler development self-contained. Replace it with the UUID
+# returned by `wrangler d1 create multi-free-llm-proxy` before deployment.
 [[d1_databases]]
 binding = "DB"
 database_name = "multi-free-llm-proxy"
+database_id = "local"
 migrations_dir = "migrations"
 
 [durable_objects]

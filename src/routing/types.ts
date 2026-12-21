@@ -66,6 +66,7 @@ export type PoolEnvironment = {
   ADMIN_PASSWORD_HASH?: string;
   SESSION_SECRET?: string;
   ADMIN_SESSION_TTL_SECONDS?: string;
+  ASSETS?: Fetcher;
 };
 
 export type CompletionRequest = OpenAIChatRequest;
