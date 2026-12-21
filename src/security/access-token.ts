@@ -10,6 +10,11 @@ type AccessTokenRow = {
 export class D1AccessTokenStore {
   constructor(private readonly db: D1DatabaseLike) {}
 
+  async isConfigured() {
+    const row = await this.db.prepare('SELECT token_hash FROM access_token WHERE singleton = 1').first<Pick<AccessTokenRow, 'token_hash'>>();
+    return Boolean(row?.token_hash);
+  }
+
   async rotate(token: string, graceSeconds = 0): Promise<{ createdAt: number; graceUntil: number | null }> {
     if (!token) throw new Error('Access token cannot be empty');
     const now = Date.now();

@@ -2,13 +2,23 @@ import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { anthropicError, upstreamError } from './http/errors';
 import { AccountPoolRouter, PoolExhaustedError } from './routing/account-pool';
-import { AccountConfigError } from './routing/account-config';
+import { AccountConfigError, parseAccounts } from './routing/account-config';
+import { D1AccountStore } from './security/account-store';
+import { D1AccessTokenStore } from './security/access-token';
+import {
+  adminCookieName,
+  clearAdminCookie,
+  createAdminSession,
+  setAdminCookie,
+  verifyAdminPassword,
+  verifyAdminSession,
+} from './security/admin-auth';
 import { translateOpenAIStreamToAnthropic } from './streaming/openai-to-anthropic';
 import { translateAnthropicToOpenAI } from './translator/anthropic-to-openai';
 import { translateOpenAIToAnthropic } from './translator/openai-to-anthropic';
 import type { AnthropicMessagesRequest, AnthropicResponse } from './types/anthropic';
 import type { OpenAIChatResponse } from './types/openai';
-import type { PoolEnvironment } from './routing/types';
+import type { PoolEnvironment, ProviderAccount } from './routing/types';
 
 export type Env = PoolEnvironment & {
   ACCESS_TOKEN?: string;
@@ -18,6 +28,47 @@ export type AppOptions = {
   fetchImpl?: typeof fetch;
 };
 
+function envValue(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
+function positiveSeconds(value: string | undefined, fallback: number) {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function accountStore(env: Env) {
+  return env.DB && env.MASTER_KEY ? new D1AccountStore(env.DB, env.MASTER_KEY) : null;
+}
+
+function randomToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function normalizeAdminAccount(body: Record<string, unknown> | null): Pick<ProviderAccount, 'id' | 'provider' | 'email' | 'baseUrl' | 'apiKey' | 'limits'> {
+  if (!body) throw new AccountConfigError('Invalid account payload');
+  const pool = parseAccounts({ ACCOUNT_POOL_JSON: JSON.stringify([body]) });
+  const account = pool[0];
+  if (!account) throw new AccountConfigError('Invalid account payload');
+  return account;
+}
+
+async function testProviderKey(account: Pick<ProviderAccount, 'baseUrl' | 'apiKey'>, fetchImpl?: typeof fetch) {
+  try {
+    const requester = fetchImpl ?? fetch;
+    const response = await requester(`${account.baseUrl}/models`, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${account.apiKey}` },
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 function bearerOrApiKey(request: Request): string | undefined {
   const direct = request.headers.get('x-api-key');
   if (direct) return direct;
@@ -26,9 +77,15 @@ function bearerOrApiKey(request: Request): string | undefined {
   return authorization.slice(7).trim();
 }
 
-function hasValidAccess(request: Request, env: Env): boolean {
+async function hasValidAccess(request: Request, env: Env): Promise<boolean> {
   const configured = env.ACCESS_TOKEN;
-  return Boolean(configured && bearerOrApiKey(request) === configured);
+  const provided = bearerOrApiKey(request);
+  if (!provided) return false;
+  if (env.DB) {
+    const tokenStore = new D1AccessTokenStore(env.DB);
+    if (await tokenStore.isConfigured()) return tokenStore.verify(provided);
+  }
+  return Boolean(configured && provided === configured);
 }
 
 function jsonRequestBody(value: unknown): AnthropicMessagesRequest | null {
@@ -45,8 +102,110 @@ export function createApp(options: AppOptions = {}) {
   app.get('/health', (c) => c.json({ status: 'ok', service: 'multi-free-llm-proxy' }));
 
   app.use('/v1/*', async (c, next) => {
-    if (!hasValidAccess(c.req.raw, c.env)) return c.json({ type: 'error', error: { type: 'authentication_error', message: 'Invalid access token' } }, 401);
+    if (!await hasValidAccess(c.req.raw, c.env)) return c.json({ type: 'error', error: { type: 'authentication_error', message: 'Invalid access token' } }, 401);
     await next();
+  });
+
+  const cookieValue = (request: Request) => {
+    const cookies = request.headers.get('cookie')?.split(';') ?? [];
+    const prefix = `${adminCookieName()}=`;
+    return cookies.map((cookie) => cookie.trim()).find((cookie) => cookie.startsWith(prefix))?.slice(prefix.length) ?? null;
+  };
+
+  const adminSession = async (request: Request, env: Env) => verifyAdminSession(cookieValue(request), env.SESSION_SECRET ?? '');
+
+  app.post('/admin/login', async (c) => {
+    const body = await c.req.json().catch(() => null) as { password?: unknown } | null;
+    if (!envValue(body?.password) || !c.env.ADMIN_PASSWORD_HASH || !c.env.SESSION_SECRET) {
+      return c.json({ error: 'Invalid credentials' }, 401);
+    }
+    if (!await verifyAdminPassword(body!.password as string, c.env.ADMIN_PASSWORD_HASH)) {
+      return c.json({ error: 'Invalid credentials' }, 401);
+    }
+    const ttl = positiveSeconds(c.env.ADMIN_SESSION_TTL_SECONDS, 3_600);
+    const session = await createAdminSession(c.env.SESSION_SECRET, ttl);
+    c.header('set-cookie', setAdminCookie(session.value, ttl));
+    return c.json({ authenticated: true, csrfToken: session.csrfToken, expiresAt: session.expiresAt });
+  });
+
+  app.use('/admin/*', async (c, next) => {
+    if (c.req.path === '/admin/login') return next();
+    const session = await adminSession(c.req.raw, c.env);
+    if (!session) return c.json({ error: 'Admin authentication required' }, 401);
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method) && c.req.header('x-csrf-token') !== session.csrfToken) {
+      return c.json({ error: 'Invalid CSRF token' }, 403);
+    }
+    await next();
+  });
+
+  app.post('/admin/logout', (c) => {
+    c.header('set-cookie', clearAdminCookie());
+    return c.json({ authenticated: false });
+  });
+
+  app.get('/admin/accounts', async (c) => {
+    const store = accountStore(c.env);
+    if (!store) return c.json({ error: 'D1 account storage is not configured' }, 503);
+    return c.json({ data: await store.list() });
+  });
+
+  app.get('/admin/status', async (c) => {
+    const store = accountStore(c.env);
+    if (!store) return c.json({ error: 'D1 account storage is not configured' }, 503);
+    return c.json({ accounts: await store.list(), emergencyStop: false });
+  });
+
+  app.post('/admin/accounts', async (c) => {
+    const store = accountStore(c.env);
+    if (!store) return c.json({ error: 'D1 account storage is not configured' }, 503);
+    const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
+    try {
+      const account = normalizeAdminAccount(body);
+      if (!await testProviderKey(account, options.fetchImpl)) return c.json({ error: 'Provider key test failed' }, 400);
+      const created = await store.create(account);
+      return c.json({ data: created }, 201);
+    } catch (error) {
+      if (error instanceof AccountConfigError) return c.json({ error: 'Invalid account payload' }, 400);
+      return c.json({ error: 'Unable to create account' }, 500);
+    }
+  });
+
+  app.put('/admin/accounts/:id/key', async (c) => {
+    const store = accountStore(c.env);
+    if (!store) return c.json({ error: 'D1 account storage is not configured' }, 503);
+    const body = await c.req.json().catch(() => null) as { apiKey?: unknown } | null;
+    if (!envValue(body?.apiKey)) return c.json({ error: 'Invalid account payload' }, 400);
+    const current = await store.getProviderAccount(c.req.param('id'));
+    if (!current || !await testProviderKey({ ...current, apiKey: body!.apiKey as string }, options.fetchImpl)) {
+      return c.json({ error: 'Provider key test failed' }, 400);
+    }
+    const updated = await store.replaceKey(current.id, body!.apiKey as string);
+    return updated ? c.json({ data: updated }) : c.json({ error: 'Account not found' }, 404);
+  });
+
+  app.patch('/admin/accounts/:id', async (c) => {
+    const store = accountStore(c.env);
+    if (!store) return c.json({ error: 'D1 account storage is not configured' }, 503);
+    const body = await c.req.json().catch(() => null) as { status?: unknown } | null;
+    if (body?.status !== 'active' && body?.status !== 'disabled' && body?.status !== 'invalid') return c.json({ error: 'Invalid account status' }, 400);
+    const updated = await store.setStatus(c.req.param('id'), body.status);
+    return updated ? c.json({ data: updated }) : c.json({ error: 'Account not found' }, 404);
+  });
+
+  app.delete('/admin/accounts/:id', async (c) => {
+    const store = accountStore(c.env);
+    if (!store) return c.json({ error: 'D1 account storage is not configured' }, 503);
+    await store.remove(c.req.param('id'));
+    return c.body(null, 204);
+  });
+
+  app.post('/admin/token', async (c) => {
+    if (!c.env.DB) return c.json({ error: 'D1 token storage is not configured' }, 503);
+    const body = await c.req.json().catch(() => null) as { token?: unknown; graceSeconds?: unknown } | null;
+    const token = envValue(body?.token) ? body!.token as string : randomToken();
+    const graceSeconds = typeof body?.graceSeconds === 'number' && Number.isInteger(body.graceSeconds) && body.graceSeconds >= 0 ? body.graceSeconds : 0;
+    const result = await new D1AccessTokenStore(c.env.DB).rotate(token, graceSeconds);
+    return c.json({ token, ...result });
   });
 
   app.get('/v1/models', (c) => {
@@ -78,7 +237,11 @@ export function createApp(options: AppOptions = {}) {
     const upstreamRequest = translateAnthropicToOpenAI(body);
     let providerResult: Awaited<ReturnType<AccountPoolRouter['complete']>>;
     try {
-      providerResult = await poolRouter.complete(upstreamRequest, c.env, c.req.raw.signal);
+      const store = accountStore(c.env);
+      const routingEnv = store
+        ? { ...c.env, ACCOUNT_POOL: await store.listProviderAccounts() }
+        : c.env;
+      providerResult = await poolRouter.complete(upstreamRequest, routingEnv, c.req.raw.signal);
     } catch (error) {
       if (error instanceof PoolExhaustedError) {
         return anthropicError(429, error.message, 'rate_limit_error', error.retryAfterSeconds);

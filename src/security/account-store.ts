@@ -102,6 +102,21 @@ export class D1AccountStore {
     };
   }
 
+  async listProviderAccounts(): Promise<ProviderAccount[]> {
+    const result = await this.db.prepare(
+      "SELECT * FROM accounts WHERE status = 'active' ORDER BY created_at ASC",
+    ).all<AccountRow>();
+    return Promise.all(result.results.map(async (row) => ({
+      id: row.id,
+      provider: row.provider,
+      email: row.email,
+      baseUrl: row.base_url,
+      apiKey: await decryptSecret({ ciphertext: row.key_ciphertext, nonce: row.key_nonce }, this.masterKey),
+      status: row.status,
+      limits: limitsFromRow(row),
+    })));
+  }
+
   async replaceKey(id: string, apiKey: string): Promise<AccountSummary | null> {
     const encrypted = await encryptSecret(apiKey, this.masterKey);
     const now = Date.now();

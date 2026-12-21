@@ -86,6 +86,7 @@ function account(value: unknown, index: number): ProviderAccount {
 }
 
 export function parseAccounts(env: PoolEnvironment): ProviderAccount[] {
+  if (env.ACCOUNT_POOL !== undefined) return env.ACCOUNT_POOL;
   if (env.ACCOUNT_POOL_JSON !== undefined) {
     let parsed: unknown;
     try {

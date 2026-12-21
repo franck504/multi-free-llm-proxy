@@ -54,6 +54,7 @@ export type RoutedResponse = {
 
 export type PoolEnvironment = {
   ACCOUNT_POOL_JSON?: string;
+  ACCOUNT_POOL?: ProviderAccount[];
   OPENAI_API_KEY?: string;
   OPENAI_BASE_URL?: string;
   DEFAULT_MODEL?: string;
