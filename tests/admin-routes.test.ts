@@ -56,6 +56,23 @@ describe('admin routes', () => {
     const createdBody = await created.text();
     expect(createdBody).not.toContain('provider-secret');
     expect(upstreamCalls).toEqual(['GET https://api.groq.com/openai/v1/models']);
+
+    const settings = await app.request('/admin/settings', {
+      method: 'PUT',
+      headers: { cookie: cookie!, 'x-csrf-token': csrfToken, 'content-type': 'application/json' },
+      body: JSON.stringify({ emergency_stop: true, provider_order: ['groq', 'openrouter'], forbidden_secret: 'nope' }),
+    }, env);
+    expect(settings.status).toBe(400);
+
+    const savedSettings = await app.request('/admin/settings', {
+      method: 'PUT',
+      headers: { cookie: cookie!, 'x-csrf-token': csrfToken, 'content-type': 'application/json' },
+      body: JSON.stringify({ emergency_stop: true, provider_order: ['groq', 'openrouter'] }),
+    }, env);
+    expect(savedSettings.status).toBe(200);
+    const activity = await app.request('/admin/activity', { headers: { cookie: cookie! } }, env);
+    expect(activity.status).toBe(200);
+    expect((await activity.json() as { data: Array<{ type: string }> }).data.map((event) => event.type)).toContain('account_created');
   });
 
   it('rotates the D1 access token and accepts it on the proxy route', async () => {

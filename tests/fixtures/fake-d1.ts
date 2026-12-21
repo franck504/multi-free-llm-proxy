@@ -2,6 +2,8 @@ type Row = Record<string, any>;
 
 export class FakeD1 {
   readonly accounts = new Map<string, Row>();
+  readonly settings = new Map<string, Row>();
+  readonly events: Row[] = [];
   token: Row | null = null;
 
   prepare(query: string) {
@@ -33,6 +35,12 @@ export class FakeD1 {
           database.token = { token_hash: values[0], created_at: values[1], previous_token_hash: null, grace_until: null };
         } else if (query.startsWith('UPDATE access_token')) {
           database.token = { token_hash: values[0], created_at: values[1], previous_token_hash: values[2], grace_until: values[3] };
+        } else if (query.startsWith('INSERT INTO settings')) {
+          database.settings.set(String(values[0]), { key: values[0], value_json: values[1], updated_at: values[2] });
+        } else if (query.startsWith('INSERT INTO events')) {
+          database.events.push({ id: database.events.length + 1, occurred_at: values[0], account_id: values[1], type: values[2], detail_json: values[3] });
+        } else if (query.startsWith('DELETE FROM events')) {
+          // No-op for the route tests; retention is covered by the SQL contract.
         }
         return {};
       },
@@ -45,6 +53,8 @@ export class FakeD1 {
         return null;
       },
       async all<T>() {
+        if (query.includes('FROM settings')) return { results: [...database.settings.values()] as T[] };
+        if (query.includes('FROM events')) return { results: [...database.events].reverse().slice(0, Number(values[0] ?? 100)) as T[] };
         return { results: [...database.accounts.values()] as T[] };
       },
     };
