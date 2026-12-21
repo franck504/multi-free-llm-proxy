@@ -19,6 +19,7 @@ import {
 import { translateOpenAIStreamToAnthropic } from './streaming/openai-to-anthropic';
 import { translateAnthropicToOpenAI } from './translator/anthropic-to-openai';
 import { translateOpenAIToAnthropic } from './translator/openai-to-anthropic';
+import { MODEL_ALIASES, modelRegistry } from './models/registry';
 import type { AnthropicMessagesRequest, AnthropicResponse } from './types/anthropic';
 import type { OpenAIChatResponse } from './types/openai';
 import type { PoolEnvironment, ProviderAccount } from './routing/types';
@@ -135,7 +136,13 @@ export function createApp(options: AppOptions = {}) {
 
   const adminUi = (c: Context<{ Bindings: Env }>) => {
     if (!c.env.ASSETS) return c.text('Admin UI assets are not configured', 503);
-    return c.env.ASSETS.fetch(new Request(new URL('/index.html', c.req.url)));
+    return c.env.ASSETS.fetch(new Request(new URL('/index.html', c.req.url))).then((response) => {
+      const headers = new Headers(response.headers);
+      headers.set('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+      headers.set('x-content-type-options', 'nosniff');
+      headers.set('referrer-policy', 'no-referrer');
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    });
   };
   app.get('/admin', adminUi);
   app.get('/admin/', adminUi);
@@ -194,6 +201,8 @@ export function createApp(options: AppOptions = {}) {
     const settings = c.env.DB ? await new D1SettingsStore(c.env.DB).list() : {};
     return c.json({ accounts: await store.list(), settings, emergencyStop: settings.emergency_stop === true });
   });
+
+  app.get('/admin/models', (c) => c.json({ models: modelRegistry(), aliases: MODEL_ALIASES }));
 
   app.get('/admin/activity', async (c) => {
     const store = eventStore(c.env);

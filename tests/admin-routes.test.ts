@@ -40,6 +40,13 @@ describe('admin routes', () => {
     expect(accounts.status).toBe(200);
     expect(await accounts.json()).toEqual({ data: [] });
 
+    const models = await app.request('/admin/models', { headers: { cookie: cookie! } }, env);
+    expect(models.status).toBe(200);
+    expect(await models.json()).toMatchObject({
+      aliases: expect.objectContaining({ haiku: expect.any(Array) }),
+      models: expect.arrayContaining([expect.objectContaining({ id: 'whisper-large-v3', kind: 'audio-transcription' })]),
+    });
+
     const forbidden = await app.request('/admin/accounts', {
       method: 'POST',
       headers: { cookie: cookie!, 'content-type': 'application/json' },

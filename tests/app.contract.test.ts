@@ -91,5 +91,7 @@ describe('Anthropic SDK contract', () => {
     });
     expect(response.status).toBe(200);
     expect(await response.text()).toContain('admin');
+    expect(response.headers.get('content-security-policy')).toContain("default-src 'self'");
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
   });
 });
