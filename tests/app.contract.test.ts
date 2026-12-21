@@ -70,4 +70,16 @@ describe('Anthropic SDK contract', () => {
     expect(response.status).toBe(401);
     expect(await response.json()).toMatchObject({ error: { type: 'authentication_error' } });
   });
+
+  it('returns a generic server error for invalid account configuration', async () => {
+    const app = createApp({ fetchImpl: providerFetch(standardResponse) });
+    const response = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'sonnet', max_tokens: 10, messages: [{ role: 'user', content: 'Bonjour' }] }),
+    }, { ...env, ACCOUNT_POOL_JSON: '{"apiKey":"do-not-leak"' });
+
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain('do-not-leak');
+  });
 });
