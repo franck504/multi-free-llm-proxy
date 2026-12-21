@@ -11,10 +11,13 @@ export type ModelCapabilities = {
   unsupportedParameters?: Array<'temperature' | 'top_p' | 'top_k'>;
 };
 
+export type ModelKind = 'conversation' | 'audio-transcription' | 'audio-speech' | 'safety';
+
 export type ModelSpec = {
   id: string;
   provider: string;
   enabled: boolean;
+  kind: ModelKind;
   capabilities: ModelCapabilities;
 };
 
@@ -34,52 +37,76 @@ const textOnly = {
 
 export const MODEL_REGISTRY: Record<string, ModelSpec> = {
   'gemini-3.8-flash': {
-    id: 'gemini-3.8-flash', provider: 'gemini-ai-studio', enabled: true,
+    id: 'gemini-3.8-flash', provider: 'gemini-ai-studio', enabled: true, kind: 'conversation',
     capabilities: { vision: true, tools: true, streaming: true, unsupportedParameters: ['temperature', 'top_p', 'top_k'] },
   },
   'gemini-3.5-flash-lite': {
-    id: 'gemini-3.5-flash-lite', provider: 'gemini-ai-studio', enabled: true,
+    id: 'gemini-3.5-flash-lite', provider: 'gemini-ai-studio', enabled: true, kind: 'conversation',
     capabilities: { vision: true, tools: true, streaming: true, unsupportedParameters: ['temperature', 'top_p', 'top_k'] },
   },
   'openai/gpt-oss-20b': {
-    id: 'openai/gpt-oss-20b', provider: 'groq', enabled: true,
+    id: 'openai/gpt-oss-20b', provider: 'groq', enabled: true, kind: 'conversation',
     capabilities: { contextWindow: 131_072, ...textOnly },
   },
   'openai/gpt-oss-120b': {
-    id: 'openai/gpt-oss-120b', provider: 'groq', enabled: true,
+    id: 'openai/gpt-oss-120b', provider: 'groq', enabled: true, kind: 'conversation',
     capabilities: { contextWindow: 131_072, ...textOnly },
   },
   'openai/gpt-oss-safeguard-20b': {
-    id: 'openai/gpt-oss-safeguard-20b', provider: 'groq', enabled: true,
+    id: 'openai/gpt-oss-safeguard-20b', provider: 'groq', enabled: true, kind: 'safety',
     capabilities: { contextWindow: 131_072, maxOutputTokens: 65_536, ...textOnly },
   },
   'qwen/qwen3.8-27b': {
-    id: 'qwen/qwen3.8-27b', provider: 'groq', enabled: true,
+    id: 'qwen/qwen3.8-27b', provider: 'groq', enabled: true, kind: 'conversation',
     capabilities: { contextWindow: 131_072, ...textOnly, vision: true, parallelToolCalls: true },
   },
   'allam-2-7b': {
-    id: 'allam-2-7b', provider: 'groq', enabled: true,
+    id: 'allam-2-7b', provider: 'groq', enabled: true, kind: 'conversation',
     capabilities: { contextWindow: 4_096, maxOutputTokens: 4_096, vision: false, tools: false, structuredJson: true, streaming: true, parallelToolCalls: false },
   },
   'gemini-3-flash-preview': {
-    id: 'gemini-3-flash-preview', provider: 'gemini-ai-studio', enabled: true,
+    id: 'gemini-3-flash-preview', provider: 'gemini-ai-studio', enabled: true, kind: 'conversation',
     capabilities: { streaming: true, vision: false, tools: false },
   },
   'prime-intellect/intellect-4:free': {
-    id: 'prime-intellect/intellect-4:free', provider: 'openrouter', enabled: true,
+    id: 'prime-intellect/intellect-4:free', provider: 'openrouter', enabled: true, kind: 'conversation',
     capabilities: { contextWindow: 1_048_576, maxOutputTokens: 131_072, vision: false, tools: true, structuredJson: true, streaming: true, parallelToolCalls: true },
   },
   'openrouter/free': {
-    id: 'openrouter/free', provider: 'openrouter', enabled: true,
+    id: 'openrouter/free', provider: 'openrouter', enabled: true, kind: 'conversation',
     capabilities: { vision: true, tools: true, streaming: true },
   },
   'nvidia/nemotron-3-ultra-550b-a55b': {
-    id: 'nvidia/nemotron-3-ultra-550b-a55b', provider: 'nvidia-nim', enabled: true,
+    id: 'nvidia/nemotron-3-ultra-550b-a55b', provider: 'nvidia-nim', enabled: true, kind: 'conversation',
     capabilities: { contextWindow: 1_000_000, vision: false, tools: true, streaming: true },
   },
   'nvidia/nemotron-3.5-lightning-30b-a3b': {
-    id: 'nvidia/nemotron-3.5-lightning-30b-a3b', provider: 'nvidia-nim', enabled: true,
+    id: 'nvidia/nemotron-3.5-lightning-30b-a3b', provider: 'nvidia-nim', enabled: true, kind: 'conversation',
     capabilities: { contextWindow: 1_000_000, vision: false, tools: true, structuredJson: true, streaming: true },
+  },
+  'whisper-large-v3': {
+    id: 'whisper-large-v3', provider: 'groq', enabled: true, kind: 'audio-transcription',
+    capabilities: { contextWindow: 448, vision: false, tools: false, streaming: false },
+  },
+  'whisper-large-v3-turbo': {
+    id: 'whisper-large-v3-turbo', provider: 'groq', enabled: true, kind: 'audio-transcription',
+    capabilities: { contextWindow: 448, vision: false, tools: false, streaming: false },
+  },
+  'canopylabs/orpheus-v1-english': {
+    id: 'canopylabs/orpheus-v1-english', provider: 'groq', enabled: true, kind: 'audio-speech',
+    capabilities: { contextWindow: 4_000, vision: false, tools: false, streaming: false },
+  },
+  'canopylabs/orpheus-arabic-saudi': {
+    id: 'canopylabs/orpheus-arabic-saudi', provider: 'groq', enabled: true, kind: 'audio-speech',
+    capabilities: { contextWindow: 4_000, vision: false, tools: false, streaming: false },
+  },
+  'meta-llama/llama-prompt-guard-2-22m': {
+    id: 'meta-llama/llama-prompt-guard-2-22m', provider: 'groq', enabled: true, kind: 'safety',
+    capabilities: { contextWindow: 512, maxOutputTokens: 512, vision: false, tools: false, structuredJson: true, streaming: true },
+  },
+  'meta-llama/llama-prompt-guard-2-86m': {
+    id: 'meta-llama/llama-prompt-guard-2-86m', provider: 'groq', enabled: true, kind: 'safety',
+    capabilities: { contextWindow: 512, maxOutputTokens: 512, vision: false, tools: false, structuredJson: true, streaming: true },
   },
 };
 
@@ -120,13 +147,14 @@ export function resolveModelRoutes(model: string, request: OpenAIChatRequest): M
   if (alias) {
     return alias
       .map((id) => MODEL_REGISTRY[id])
-      .filter((spec): spec is ModelSpec => Boolean(spec?.enabled) && supports(spec, request))
+      .filter((spec): spec is ModelSpec => Boolean(spec?.enabled) && spec.kind === 'conversation' && supports(spec, request))
       .map((spec) => ({ provider: spec.provider, upstreamModel: spec.id, capabilities: spec.capabilities }));
   }
 
   const explicit = parseExplicitModel(model);
   const spec = MODEL_REGISTRY[explicit.upstreamModel];
-  if (spec && spec.enabled && (!explicit.provider || explicit.provider === spec.provider) && supports(spec, request)) {
+  if (spec && spec.kind !== 'conversation') return [];
+  if (spec && spec.enabled && spec.kind === 'conversation' && (!explicit.provider || explicit.provider === spec.provider) && supports(spec, request)) {
     return [{ provider: spec.provider, upstreamModel: spec.id, capabilities: spec.capabilities }];
   }
   if (spec && !supports(spec, request)) return [];

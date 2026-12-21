@@ -63,4 +63,21 @@ describe('model registry', () => {
       'gemini-3-flash-preview',
     ]));
   });
+
+  it('keeps audio and safety IDs inventoried without routing them as chat models', () => {
+    const registry = modelRegistry();
+    expect(registry.filter((model) => model.kind === 'audio-transcription').map((model) => model.id)).toEqual(expect.arrayContaining([
+      'whisper-large-v3',
+      'whisper-large-v3-turbo',
+    ]));
+    expect(registry.filter((model) => model.kind === 'audio-speech').map((model) => model.id)).toEqual(expect.arrayContaining([
+      'canopylabs/orpheus-v1-english',
+      'canopylabs/orpheus-arabic-saudi',
+    ]));
+    expect(registry.filter((model) => model.kind === 'safety').map((model) => model.id)).toEqual(expect.arrayContaining([
+      'meta-llama/llama-prompt-guard-2-22m',
+      'meta-llama/llama-prompt-guard-2-86m',
+    ]));
+    expect(resolveModelRoutes('whisper-large-v3', request)).toEqual([]);
+  });
 });
