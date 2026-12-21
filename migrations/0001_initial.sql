@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   id TEXT PRIMARY KEY NOT NULL,
   provider TEXT NOT NULL,
   email TEXT NOT NULL,
+  base_url TEXT NOT NULL,
   key_ciphertext TEXT NOT NULL,
   key_nonce TEXT NOT NULL,
   key_updated_at INTEGER NOT NULL,
