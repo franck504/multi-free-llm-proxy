@@ -95,7 +95,7 @@ export class InMemoryQuotaStore {
     now = Date.now(),
   ): { account: QuotaAccount; reservation: QuotaReservation } | null {
     const candidates = accounts
-      .filter((account) => account.status !== 'disabled' && !excluded.has(account.id))
+      .filter((account) => account.status !== 'disabled' && account.status !== 'invalid' && !excluded.has(account.id))
       .map((account) => ({ account, state: stateFor(this.snapshot, account.id, model, now) }))
       .filter(({ state }) => !state.invalid && state.cooldownUntil === null && state.circuitOpenUntil === null)
       .filter(({ account, state }) => {
