@@ -39,7 +39,7 @@ describe('account pool routing', () => {
     });
 
     const result = await router.complete(
-      { model: 'sonnet', messages: [{ role: 'user', content: 'Bonjour' }], max_tokens: 10 },
+      { model: 'haiku', messages: [{ role: 'user', content: 'Bonjour' }], max_tokens: 10 },
       env,
     );
 
@@ -59,7 +59,7 @@ describe('account pool routing', () => {
     });
 
     const result = await router.complete(
-      { model: 'sonnet', messages: [{ role: 'user', content: 'Bonjour' }], max_tokens: 10 },
+      { model: 'haiku', messages: [{ role: 'user', content: 'Bonjour' }], max_tokens: 10 },
       env,
     );
 
@@ -83,7 +83,7 @@ describe('account pool routing', () => {
     });
 
     const result = await router.complete(
-      { model: 'sonnet', stream: true, messages: [{ role: 'user', content: 'Bonjour' }], max_tokens: 10 },
+      { model: 'haiku', stream: true, messages: [{ role: 'user', content: 'Bonjour' }], max_tokens: 10 },
       { ...env, TTFT_TIMEOUT_MS: '5' },
     );
     expect(calls).toBe(2);
@@ -125,7 +125,7 @@ describe('account pool routing', () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
       return new Response(JSON.stringify(standardResponse), { headers: { 'content-type': 'application/json' } });
     });
-    const request = { model: 'sonnet', messages: [{ role: 'user' as const, content: 'Bonjour' }], max_tokens: 10 };
+    const request = { model: 'haiku', messages: [{ role: 'user' as const, content: 'Bonjour' }], max_tokens: 10 };
     const results = await Promise.allSettled(
       Array.from({ length: 3 }, () => router.complete(request, { ...env, ACCOUNT_POOL_JSON: JSON.stringify(concurrentAccounts) })),
     );
