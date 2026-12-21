@@ -60,6 +60,9 @@ export type PoolEnvironment = {
   MAX_ATTEMPTS?: string;
   TTFT_TIMEOUT_MS?: string;
   QUOTA?: DurableObjectNamespace;
+  DB?: D1Database;
+  MASTER_KEY?: string;
+  ADMIN_PASSWORD_HASH?: string;
 };
 
 export type CompletionRequest = OpenAIChatRequest;
