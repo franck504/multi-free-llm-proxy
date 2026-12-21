@@ -42,7 +42,9 @@ describe('admin routes', () => {
 
     const models = await app.request('/admin/models', { headers: { cookie: cookie! } }, env);
     expect(models.status).toBe(200);
-    expect(await models.json()).toMatchObject({
+    const modelsBody = await models.json();
+    expect(JSON.stringify(modelsBody)).not.toContain('provider-secret');
+    expect(modelsBody).toMatchObject({
       aliases: expect.objectContaining({ haiku: expect.any(Array) }),
       models: expect.arrayContaining([expect.objectContaining({ id: 'whisper-large-v3', kind: 'audio-transcription' })]),
     });
@@ -64,6 +66,26 @@ describe('admin routes', () => {
     expect(createdBody).not.toContain('provider-secret');
     expect(upstreamCalls).toEqual(['GET https://api.groq.com/openai/v1/models']);
 
+    const listed = await app.request('/admin/accounts', { headers: { cookie: cookie! } }, env);
+    expect(listed.status).toBe(200);
+    expect(await listed.text()).not.toContain('provider-secret');
+
+    const status = await app.request('/admin/status', { headers: { cookie: cookie! } }, env);
+    expect(status.status).toBe(200);
+    expect(await status.text()).not.toContain('provider-secret');
+
+    const replaced = await app.request('/admin/accounts/groq-1/key', {
+      method: 'PUT',
+      headers: { cookie: cookie!, 'x-csrf-token': csrfToken, 'content-type': 'application/json' },
+      body: JSON.stringify({ apiKey: 'replacement-secret' }),
+    }, env);
+    expect(replaced.status).toBe(200);
+    expect(await replaced.text()).not.toContain('replacement-secret');
+    expect(upstreamCalls).toEqual([
+      'GET https://api.groq.com/openai/v1/models',
+      'GET https://api.groq.com/openai/v1/models',
+    ]);
+
     const settings = await app.request('/admin/settings', {
       method: 'PUT',
       headers: { cookie: cookie!, 'x-csrf-token': csrfToken, 'content-type': 'application/json' },
@@ -79,7 +101,10 @@ describe('admin routes', () => {
     expect(savedSettings.status).toBe(200);
     const activity = await app.request('/admin/activity', { headers: { cookie: cookie! } }, env);
     expect(activity.status).toBe(200);
-    expect((await activity.json() as { data: Array<{ type: string }> }).data.map((event) => event.type)).toContain('account_created');
+    const activityBody = await activity.text();
+    expect(activityBody).not.toContain('provider-secret');
+    expect(activityBody).not.toContain('replacement-secret');
+    expect(activityBody).toContain('account_created');
   });
 
   it('rotates the D1 access token and accepts it on the proxy route', async () => {
