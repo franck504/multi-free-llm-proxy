@@ -1,5 +1,5 @@
 import { InMemoryQuotaStore } from './in-memory-quota';
-import type { QuotaAccount, QuotaHints, QuotaReservation, QuotaStatus } from './types';
+import type { GlobalQuotaLimits, QuotaAccount, QuotaHints, QuotaReservation, QuotaStatus } from './types';
 
 export type QuotaBackend = {
   reserve(
@@ -7,6 +7,7 @@ export type QuotaBackend = {
     model: string,
     estimatedTokens: number,
     excluded?: Set<string>,
+    globalLimits?: GlobalQuotaLimits,
   ): Promise<{ accountId: string; reservation: QuotaReservation } | null>;
   markSuccess(reservation: QuotaReservation): Promise<void>;
   markRateLimited(reservation: QuotaReservation, cooldownMs: number): Promise<void>;
@@ -19,8 +20,8 @@ export type QuotaBackend = {
 export class InMemoryQuotaBackend implements QuotaBackend {
   constructor(private readonly store = new InMemoryQuotaStore()) {}
 
-  async reserve(accounts: QuotaAccount[], model: string, estimatedTokens: number, excluded = new Set<string>()) {
-    const selected = this.store.reserve(accounts, model, estimatedTokens, excluded);
+  async reserve(accounts: QuotaAccount[], model: string, estimatedTokens: number, excluded = new Set<string>(), globalLimits?: GlobalQuotaLimits) {
+    const selected = this.store.reserve(accounts, model, estimatedTokens, excluded, globalLimits);
     if (!selected) return null;
     return { accountId: selected.account.id, reservation: selected.reservation };
   }
@@ -51,7 +52,7 @@ export class InMemoryQuotaBackend implements QuotaBackend {
 }
 
 type DurableOperation =
-  | { op: 'reserve'; accounts: QuotaAccount[]; model: string; estimatedTokens: number; excluded: string[] }
+  | { op: 'reserve'; accounts: QuotaAccount[]; model: string; estimatedTokens: number; excluded: string[]; globalLimits?: GlobalQuotaLimits }
   | { op: 'mark_success'; reservation: QuotaReservation }
   | { op: 'mark_rate_limited'; reservation: QuotaReservation; cooldownMs: number }
   | { op: 'mark_failure'; reservation: QuotaReservation }
@@ -76,13 +77,14 @@ export class DurableObjectQuotaBackend implements QuotaBackend {
     return (await response.json()) as T;
   }
 
-  reserve(accounts: QuotaAccount[], model: string, estimatedTokens: number, excluded = new Set<string>()) {
+  reserve(accounts: QuotaAccount[], model: string, estimatedTokens: number, excluded = new Set<string>(), globalLimits?: GlobalQuotaLimits) {
     return this.call<{ accountId: string; reservation: QuotaReservation } | null>({
       op: 'reserve',
       accounts,
       model,
       estimatedTokens,
       excluded: [...excluded],
+      globalLimits,
     });
   }
 

@@ -24,6 +24,11 @@ function numberOr(value: string | undefined, fallback: number) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function positiveLimit(value: string | undefined) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
 function estimateTokens(request: OpenAIChatRequest) {
   return Math.max(1, Math.ceil(JSON.stringify(request).length / 4));
 }
@@ -169,6 +174,10 @@ export class AccountPoolRouter {
     const excluded = new Set<string>();
     const excludedModels = new Set<string>();
     const estimatedTokens = estimateTokens(request);
+    const globalLimits = {
+      rpm: positiveLimit(env.GLOBAL_RPM_LIMIT),
+      rpd: positiveLimit(env.GLOBAL_RPD_LIMIT),
+    };
     let lastResponse: Response | undefined;
     let lastProvider = 'openai-compatible';
     let lastAccountId = 'none';
@@ -185,7 +194,7 @@ export class AccountPoolRouter {
             return provider === candidateRoute.provider || provider === 'openai-compatible';
           })
           : quotaAccounts;
-        selected = await quota.reserve(eligibleAccounts, candidateRoute.upstreamModel, estimatedTokens, excluded);
+        selected = await quota.reserve(eligibleAccounts, candidateRoute.upstreamModel, estimatedTokens, excluded, globalLimits);
         if (selected) {
           route = candidateRoute;
           break;

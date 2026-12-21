@@ -172,6 +172,19 @@ describe('account pool routing', () => {
     expect(store.status([limited], 'sonnet')[0].tpmUsed).toBe(8);
   });
 
+  it('enforces the global RPM cap across accounts and models', async () => {
+    const router = new AccountPoolRouter(async () => new Response(JSON.stringify(standardResponse)));
+    const cappedEnv = { ...env, GLOBAL_RPM_LIMIT: '1' };
+    await router.complete(
+      { model: 'haiku', messages: [{ role: 'user', content: 'Premier appel' }], max_tokens: 10 },
+      cappedEnv,
+    );
+    await expect(router.complete(
+      { model: 'sonnet', messages: [{ role: 'user', content: 'Deuxième appel' }], max_tokens: 10 },
+      cappedEnv,
+    )).rejects.toBeInstanceOf(PoolExhaustedError);
+  });
+
   it('reports pool exhaustion instead of selecting a disabled account', async () => {
     const router = new AccountPoolRouter(async () => new Response(JSON.stringify(standardResponse)));
     await expect(

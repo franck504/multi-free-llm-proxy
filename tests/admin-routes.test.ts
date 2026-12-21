@@ -24,6 +24,7 @@ describe('admin routes', () => {
       MASTER_KEY: masterKey,
       ADMIN_PASSWORD_HASH: passwordHash,
       SESSION_SECRET: 'session-secret',
+      ACCESS_TOKEN: 'proxy-token',
     };
 
     const login = await app.request('/admin/login', {
@@ -99,6 +100,13 @@ describe('admin routes', () => {
       body: JSON.stringify({ emergency_stop: true, provider_order: ['groq', 'openrouter'] }),
     }, env);
     expect(savedSettings.status).toBe(200);
+    const emergencyResponse = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': 'proxy-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'haiku', max_tokens: 10, messages: [{ role: 'user', content: 'Blocked' }] }),
+    }, env);
+    expect(emergencyResponse.status).toBe(503);
+    expect(await emergencyResponse.text()).toContain('emergency stop');
     const activity = await app.request('/admin/activity', { headers: { cookie: cookie! } }, env);
     expect(activity.status).toBe(200);
     const activityBody = await activity.text();

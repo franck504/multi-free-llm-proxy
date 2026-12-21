@@ -1,8 +1,8 @@
 import { InMemoryQuotaStore, type QuotaSnapshot } from './in-memory-quota';
-import type { QuotaAccount, QuotaHints, QuotaReservation } from './types';
+import type { GlobalQuotaLimits, QuotaAccount, QuotaHints, QuotaReservation } from './types';
 
 type QuotaOperation =
-  | { op: 'reserve'; accounts: QuotaAccount[]; model: string; estimatedTokens: number; excluded?: string[] }
+  | { op: 'reserve'; accounts: QuotaAccount[]; model: string; estimatedTokens: number; excluded?: string[]; globalLimits?: GlobalQuotaLimits }
   | { op: 'mark_success'; reservation: QuotaReservation }
   | { op: 'mark_rate_limited'; reservation: QuotaReservation; cooldownMs: number }
   | { op: 'mark_failure'; reservation: QuotaReservation }
@@ -26,7 +26,7 @@ export class QuotaDurableObject implements DurableObject {
       const store = new InMemoryQuotaStore(snapshot);
       let body: unknown;
       if (operation.op === 'reserve') {
-        const selected = store.reserve(operation.accounts, operation.model, operation.estimatedTokens, new Set(operation.excluded ?? []));
+        const selected = store.reserve(operation.accounts, operation.model, operation.estimatedTokens, new Set(operation.excluded ?? []), operation.globalLimits);
         body = selected ? { accountId: selected.account.id, reservation: selected.reservation } : null;
       } else if (operation.op === 'mark_success') {
         store.markSuccess(operation.reservation);

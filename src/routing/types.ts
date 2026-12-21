@@ -8,6 +8,8 @@ export type AccountLimits = {
   tpm?: number;
 };
 
+export type GlobalQuotaLimits = Pick<AccountLimits, 'rpm' | 'rpd'>;
+
 export type ProviderAccount = {
   id: string;
   provider: string;
@@ -66,6 +68,8 @@ export type PoolEnvironment = {
   ADMIN_PASSWORD_HASH?: string;
   SESSION_SECRET?: string;
   ADMIN_SESSION_TTL_SECONDS?: string;
+  GLOBAL_RPM_LIMIT?: string;
+  GLOBAL_RPD_LIMIT?: string;
   ASSETS?: Fetcher;
 };
 

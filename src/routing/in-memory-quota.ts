@@ -1,4 +1,4 @@
-import type { AccountLimits, QuotaAccount, QuotaHints, QuotaReservation, QuotaStatus } from './types';
+import type { AccountLimits, GlobalQuotaLimits, QuotaAccount, QuotaHints, QuotaReservation, QuotaStatus } from './types';
 
 type CounterState = {
   requests: number[];
@@ -92,8 +92,12 @@ export class InMemoryQuotaStore {
     model: string,
     estimatedTokens: number,
     excluded: Set<string> = new Set(),
+    globalLimits?: GlobalQuotaLimits,
     now = Date.now(),
   ): { account: QuotaAccount; reservation: QuotaReservation } | null {
+    const hasGlobalLimit = Boolean(globalLimits?.rpm || globalLimits?.rpd);
+    const globalState = hasGlobalLimit ? stateFor(this.snapshot, '__global__', '__all__', now) : undefined;
+    if (globalState && ((globalLimits?.rpm && globalState.requests.length >= globalLimits.rpm) || (globalLimits?.rpd && globalState.rpd >= globalLimits.rpd))) return null;
     const candidates = accounts
       .filter((account) => account.status !== 'disabled' && account.status !== 'invalid' && !excluded.has(account.id))
       .map((account) => ({ account, state: stateFor(this.snapshot, account.id, model, now) }))
@@ -115,6 +119,10 @@ export class InMemoryQuotaStore {
     candidate.state.requests.push(now);
     candidate.state.tokens.push({ at: now, count: estimatedTokens });
     candidate.state.rpd += 1;
+    if (globalState) {
+      globalState.requests.push(now);
+      globalState.rpd += 1;
+    }
     return {
       account: candidate.account,
       reservation: { accountId: candidate.account.id, model, reservedTokens: estimatedTokens, reservedAt: now },

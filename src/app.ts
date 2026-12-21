@@ -41,6 +41,10 @@ function positiveSeconds(value: string | undefined, fallback: number) {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function settingNumber(value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? String(value) : typeof value === 'string' && Number(value) > 0 ? value : undefined;
+}
+
 function accountStore(env: Env) {
   return env.DB && env.MASTER_KEY ? new D1AccountStore(env.DB, env.MASTER_KEY) : null;
 }
@@ -311,13 +315,16 @@ export function createApp(options: AppOptions = {}) {
     const body = jsonRequestBody(await c.req.json().catch(() => null));
     if (!body) return anthropicError(400, 'Request must include model, messages, and max_tokens');
 
+    const settings = c.env.DB ? await new D1SettingsStore(c.env.DB).list() : {};
+    if (settings.emergency_stop === true) return anthropicError(503, 'Proxy emergency stop is active', 'overloaded_error');
+
     const upstreamRequest = translateAnthropicToOpenAI(body);
     let providerResult: Awaited<ReturnType<AccountPoolRouter['complete']>>;
     try {
       const store = accountStore(c.env);
       const routingEnv = store
-        ? { ...c.env, ACCOUNT_POOL: await store.listProviderAccounts() }
-        : c.env;
+        ? { ...c.env, ACCOUNT_POOL: await store.listProviderAccounts(), GLOBAL_RPM_LIMIT: settingNumber(settings.global_rpm_limit), GLOBAL_RPD_LIMIT: settingNumber(settings.global_rpd_limit) }
+        : { ...c.env, GLOBAL_RPM_LIMIT: settingNumber(settings.global_rpm_limit), GLOBAL_RPD_LIMIT: settingNumber(settings.global_rpd_limit) };
       providerResult = await poolRouter.complete(upstreamRequest, routingEnv, c.req.raw.signal);
       if (providerResult.response.status === 401 || providerResult.response.status === 403) {
         await recordEvent(c.env, providerResult.accountId, 'key_invalid', { status: providerResult.response.status });
