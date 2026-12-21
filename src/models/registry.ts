@@ -49,9 +49,21 @@ export const MODEL_REGISTRY: Record<string, ModelSpec> = {
     id: 'openai/gpt-oss-120b', provider: 'groq', enabled: true,
     capabilities: { contextWindow: 131_072, ...textOnly },
   },
+  'openai/gpt-oss-safeguard-20b': {
+    id: 'openai/gpt-oss-safeguard-20b', provider: 'groq', enabled: true,
+    capabilities: { contextWindow: 131_072, maxOutputTokens: 65_536, ...textOnly },
+  },
   'qwen/qwen3.8-27b': {
     id: 'qwen/qwen3.8-27b', provider: 'groq', enabled: true,
     capabilities: { contextWindow: 131_072, ...textOnly, vision: true, parallelToolCalls: true },
+  },
+  'allam-2-7b': {
+    id: 'allam-2-7b', provider: 'groq', enabled: true,
+    capabilities: { contextWindow: 4_096, maxOutputTokens: 4_096, vision: false, tools: false, structuredJson: true, streaming: true, parallelToolCalls: false },
+  },
+  'gemini-3-flash-preview': {
+    id: 'gemini-3-flash-preview', provider: 'gemini-ai-studio', enabled: true,
+    capabilities: { streaming: true, vision: false, tools: false },
   },
   'prime-intellect/intellect-4:free': {
     id: 'prime-intellect/intellect-4:free', provider: 'openrouter', enabled: true,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { capMaxTokens, resolveModelRoutes, sanitizeProviderParameters } from '../src/models/registry';
+import { capMaxTokens, modelRegistry, resolveModelRoutes, sanitizeProviderParameters } from '../src/models/registry';
 import type { OpenAIChatRequest } from '../src/types/openai';
 
 const request: OpenAIChatRequest = {
@@ -53,5 +53,14 @@ describe('model registry', () => {
     expect(sanitized.temperature).toBeUndefined();
     expect(sanitized.top_p).toBeUndefined();
     expect(sanitized.top_k).toBeUndefined();
+  });
+
+  it('keeps runtime-validated Groq and Gemini IDs in the active registry', () => {
+    const ids = modelRegistry().map((model) => model.id);
+    expect(ids).toEqual(expect.arrayContaining([
+      'openai/gpt-oss-safeguard-20b',
+      'allam-2-7b',
+      'gemini-3-flash-preview',
+    ]));
   });
 });
