@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AccountPoolRouter, PoolExhaustedError } from '../src/routing/account-pool';
+import { AccountPoolRouter, PoolExhaustedError, quotaHints } from '../src/routing/account-pool';
 import { InMemoryQuotaStore } from '../src/routing/in-memory-quota';
 import type { ProviderAccount } from '../src/routing/types';
 import { standardResponse } from './fixtures/openai-responses';
@@ -50,6 +50,24 @@ describe('account pool routing', () => {
     expect(result.response.ok).toBe(true);
   });
 
+  it('fails over to the next account after an upstream 5xx', async () => {
+    let calls = 0;
+    const router = new AccountPoolRouter(async () => {
+      calls += 1;
+      if (calls === 1) return new Response('upstream unavailable', { status: 503 });
+      return new Response(JSON.stringify(standardResponse), { headers: { 'content-type': 'application/json' } });
+    });
+
+    const result = await router.complete(
+      { model: 'sonnet', messages: [{ role: 'user', content: 'Bonjour' }], max_tokens: 10 },
+      env,
+    );
+
+    expect(calls).toBe(2);
+    expect(result.accountId).toBe('openrouter-a');
+    expect(result.response.ok).toBe(true);
+  });
+
   it('fails over on a slow first streaming fragment before returning the response', async () => {
     let calls = 0;
     const router = new AccountPoolRouter(async () => {
@@ -97,5 +115,37 @@ describe('account pool routing', () => {
         { ...env, ACCOUNT_POOL_JSON: JSON.stringify([{ ...accounts[0], status: 'disabled' }]) },
       ),
     ).rejects.toBeInstanceOf(PoolExhaustedError);
+  });
+
+  it('does not reserve the same account twice under concurrent load', async () => {
+    const concurrentAccounts = accounts.map((account) => ({ ...account, limits: { rpm: 1 } }));
+    let calls = 0;
+    const router = new AccountPoolRouter(async () => {
+      calls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return new Response(JSON.stringify(standardResponse), { headers: { 'content-type': 'application/json' } });
+    });
+    const request = { model: 'sonnet', messages: [{ role: 'user' as const, content: 'Bonjour' }], max_tokens: 10 };
+    const results = await Promise.allSettled(
+      Array.from({ length: 3 }, () => router.complete(request, { ...env, ACCOUNT_POOL_JSON: JSON.stringify(concurrentAccounts) })),
+    );
+
+    expect(calls).toBe(2);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(2);
+    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
+    expect(results.find((result) => result.status === 'rejected')?.reason).toBeInstanceOf(PoolExhaustedError);
+  });
+
+  it('recalibrates a quota account from provider rate-limit headers', () => {
+    const hints = quotaHints(new Response(null, {
+      headers: {
+        'x-ratelimit-remaining-requests': '0',
+        'x-ratelimit-reset-requests': '2m59.5s',
+        'x-ratelimit-remaining-tokens': '12',
+      },
+    }));
+    expect(hints.remainingRequests).toBe(0);
+    expect(hints.remainingTokens).toBe(12);
+    expect(hints.resetRequestsSeconds).toBeCloseTo(179.5);
   });
 });
