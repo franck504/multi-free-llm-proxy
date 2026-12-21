@@ -9,9 +9,6 @@ coverage/
 .env.*
 !.env.example
 
-# Local project-control files: intentionally not committed or pushed
-.project-control/
-
 # Editor and operating-system files
 .DS_Store
 .vscode/
