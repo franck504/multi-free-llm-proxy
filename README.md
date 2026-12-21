@@ -39,3 +39,5 @@ Le cahier des charges et les fichiers de pilotage sont conservés hors de ce dé
 ## Sauvegardes
 
 La procédure de sauvegarde D1 et de conservation de `MASTER_KEY` se trouve dans [docs/BACKUP.md](docs/BACKUP.md). Un export local peut être généré avec `./scripts/backup-d1.sh --local`; les dumps restent dans `backups/`, un dossier ignoré par Git.
+
+La procédure de déploiement Cloudflare se trouve dans [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Elle couvre D1, les secrets Worker, les migrations, le dry-run et le déploiement.
