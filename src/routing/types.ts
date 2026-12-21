@@ -18,11 +18,20 @@ export type ProviderAccount = {
   limits?: AccountLimits;
 };
 
+export type QuotaAccount = Pick<ProviderAccount, 'id' | 'status' | 'limits'>;
+
 export type QuotaReservation = {
   accountId: string;
   model: string;
   reservedTokens: number;
   reservedAt: number;
+};
+
+export type QuotaHints = {
+  remainingRequests?: number;
+  remainingTokens?: number;
+  resetRequestsSeconds?: number;
+  resetTokensSeconds?: number;
 };
 
 export type QuotaStatus = {
@@ -50,6 +59,7 @@ export type PoolEnvironment = {
   DEFAULT_MODEL?: string;
   MAX_ATTEMPTS?: string;
   TTFT_TIMEOUT_MS?: string;
+  QUOTA?: DurableObjectNamespace;
 };
 
 export type CompletionRequest = OpenAIChatRequest;

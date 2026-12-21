@@ -1,7 +1,7 @@
 import { OpenAICompatibleProvider } from '../providers/openai-compatible';
 import type { OpenAIChatRequest } from '../types/openai';
-import { InMemoryQuotaStore } from './in-memory-quota';
-import type { PoolEnvironment, ProviderAccount, QuotaReservation, RoutedResponse } from './types';
+import { DurableObjectQuotaBackend, InMemoryQuotaBackend, type QuotaBackend } from './quota-backend';
+import type { PoolEnvironment, ProviderAccount, QuotaAccount, QuotaHints, RoutedResponse } from './types';
 
 export class PoolExhaustedError extends Error {
   constructor(readonly retryAfterSeconds = 1) {
@@ -68,6 +68,42 @@ function retryAfterSeconds(response: Response) {
   return Number.isNaN(date) ? 1 : Math.max(1, Math.ceil((date - Date.now()) / 1000));
 }
 
+function resetSeconds(value: string | null): number | undefined {
+  if (!value) return undefined;
+  const numeric = Number(value);
+  if (Number.isFinite(numeric)) {
+    if (numeric > 1_000_000_000_000) return Math.max(0, (numeric - Date.now()) / 1_000);
+    if (numeric > 1_000_000_000) return Math.max(0, numeric - Date.now() / 1_000);
+    return Math.max(0, numeric);
+  }
+  const date = Date.parse(value);
+  if (!Number.isNaN(date)) return Math.max(0, (date - Date.now()) / 1_000);
+  const match = value.match(/^(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s)?$/i);
+  if (!match || (!match[1] && !match[2] && !match[3])) return undefined;
+  return Number(match[1] ?? 0) * 3_600 + Number(match[2] ?? 0) * 60 + Number(match[3] ?? 0);
+}
+
+function firstHeader(response: Response, names: string[]) {
+  for (const name of names) {
+    const value = response.headers.get(name);
+    if (value !== null) return value;
+  }
+  return null;
+}
+
+function quotaHints(response: Response): QuotaHints {
+  const remainingRequests = firstHeader(response, ['x-ratelimit-remaining-requests', 'x-ratelimit-remaining']);
+  const remainingTokens = firstHeader(response, ['x-ratelimit-remaining-tokens']);
+  const resetRequests = firstHeader(response, ['x-ratelimit-reset-requests', 'x-ratelimit-reset']);
+  const resetTokens = firstHeader(response, ['x-ratelimit-reset-tokens']);
+  const hints: QuotaHints = {};
+  if (remainingRequests !== null && Number.isFinite(Number(remainingRequests))) hints.remainingRequests = Math.max(0, Number(remainingRequests));
+  if (remainingTokens !== null && Number.isFinite(Number(remainingTokens))) hints.remainingTokens = Math.max(0, Number(remainingTokens));
+  hints.resetRequestsSeconds = resetSeconds(resetRequests);
+  hints.resetTokensSeconds = resetSeconds(resetTokens);
+  return hints;
+}
+
 async function bufferFirstChunk(response: Response, timeoutMs: number): Promise<Response> {
   if (!response.body) throw new FirstTokenTimeoutError();
   const reader = response.body.getReader();
@@ -122,7 +158,7 @@ async function bufferFirstChunk(response: Response, timeoutMs: number): Promise<
 }
 
 export class AccountPoolRouter {
-  private readonly quota = new InMemoryQuotaStore();
+  private readonly localQuota = new InMemoryQuotaBackend();
 
   constructor(private readonly fetchImpl?: typeof fetch) {}
 
@@ -132,6 +168,8 @@ export class AccountPoolRouter {
     signal?: AbortSignal,
   ): Promise<RoutedResponse> {
     const accounts = parseAccounts(env);
+    const quota: QuotaBackend = env.QUOTA ? new DurableObjectQuotaBackend(env.QUOTA) : this.localQuota;
+    const quotaAccounts: QuotaAccount[] = accounts.map(({ id, status, limits }) => ({ id, status, limits }));
     const maxAttempts = Math.min(accounts.length, Math.floor(numberOr(env.MAX_ATTEMPTS, 3)));
     const excluded = new Set<string>();
     const estimatedTokens = estimateTokens(request);
@@ -141,49 +179,53 @@ export class AccountPoolRouter {
     let retryAfter = 1;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      const selected = this.quota.reserve(accounts, request.model, estimatedTokens, excluded);
+      const selected = await quota.reserve(quotaAccounts, request.model, estimatedTokens, excluded);
       if (!selected) throw new PoolExhaustedError(retryAfter);
-      excluded.add(selected.account.id);
+      const account = accounts.find((candidate) => candidate.id === selected.accountId);
+      if (!account) throw new PoolExhaustedError(retryAfter);
+      excluded.add(account.id);
       const provider = new OpenAICompatibleProvider({
-        baseUrl: selected.account.baseUrl,
-        apiKey: selected.account.apiKey,
+        baseUrl: account.baseUrl,
+        apiKey: account.apiKey,
         fetchImpl: this.fetchImpl,
       });
-      lastAccountId = selected.account.id;
-      lastProvider = selected.account.provider;
+      lastAccountId = account.id;
+      lastProvider = account.provider;
 
       let result: Awaited<ReturnType<OpenAICompatibleProvider['complete']>>;
       try {
         result = await provider.complete(request, signal);
       } catch (error) {
-        this.quota.markFailure(selected.reservation);
+        await quota.markFailure(selected.reservation);
         if (attempt === maxAttempts) throw error;
         continue;
       }
 
       lastResponse = result.response;
+      const hints = quotaHints(result.response);
+      if (Object.keys(hints).length > 0) await quota.recalibrate(selected.reservation, hints);
       if (result.response.ok) {
         if (request.stream) {
           try {
             result = { ...result, response: await bufferFirstChunk(result.response, numberOr(env.TTFT_TIMEOUT_MS, 15_000)) };
           } catch (error) {
-            this.quota.markFailure(selected.reservation);
+            await quota.markFailure(selected.reservation);
             if (attempt === maxAttempts) throw error;
             continue;
           }
         }
-        this.quota.markSuccess(selected.reservation);
+        await quota.markSuccess(selected.reservation);
         return { response: result.response, provider: lastProvider, accountId: lastAccountId, attempts: attempt };
       }
       if (result.response.status === 401 || result.response.status === 403) {
-        this.quota.markInvalid(selected.reservation);
+        await quota.markInvalid(selected.reservation);
         return { response: result.response, provider: lastProvider, accountId: lastAccountId, attempts: attempt };
       }
       if (result.response.status === 429) {
         retryAfter = retryAfterSeconds(result.response);
-        this.quota.markRateLimited(selected.reservation, retryAfter * 1_000);
+        await quota.markRateLimited(selected.reservation, retryAfter * 1_000);
       } else if (result.response.status >= 500) {
-        this.quota.markFailure(selected.reservation);
+        await quota.markFailure(selected.reservation);
       } else {
         return { response: result.response, provider: lastProvider, accountId: lastAccountId, attempts: attempt };
       }
@@ -194,4 +236,4 @@ export class AccountPoolRouter {
   }
 }
 
-export { parseAccounts, retryAfterSeconds };
+export { parseAccounts, quotaHints, resetSeconds, retryAfterSeconds };

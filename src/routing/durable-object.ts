@@ -1,9 +1,14 @@
 import { InMemoryQuotaStore, type QuotaSnapshot } from './in-memory-quota';
-import type { ProviderAccount } from './types';
+import type { QuotaAccount, QuotaHints, QuotaReservation } from './types';
 
 type QuotaOperation =
-  | { op: 'reserve'; accounts: ProviderAccount[]; model: string; estimatedTokens: number; excluded?: string[] }
-  | { op: 'status'; accounts: ProviderAccount[]; model: string };
+  | { op: 'reserve'; accounts: QuotaAccount[]; model: string; estimatedTokens: number; excluded?: string[] }
+  | { op: 'mark_success'; reservation: QuotaReservation }
+  | { op: 'mark_rate_limited'; reservation: QuotaReservation; cooldownMs: number }
+  | { op: 'mark_failure'; reservation: QuotaReservation }
+  | { op: 'mark_invalid'; reservation: QuotaReservation }
+  | { op: 'recalibrate'; reservation: QuotaReservation; hints: QuotaHints }
+  | { op: 'status'; accounts: QuotaAccount[]; model: string };
 
 export class QuotaDurableObject implements DurableObject {
   constructor(private readonly state: DurableObjectState) {
@@ -21,7 +26,23 @@ export class QuotaDurableObject implements DurableObject {
       const store = new InMemoryQuotaStore(snapshot);
       let body: unknown;
       if (operation.op === 'reserve') {
-        body = store.reserve(operation.accounts, operation.model, operation.estimatedTokens, new Set(operation.excluded ?? []));
+        const selected = store.reserve(operation.accounts, operation.model, operation.estimatedTokens, new Set(operation.excluded ?? []));
+        body = selected ? { accountId: selected.account.id, reservation: selected.reservation } : null;
+      } else if (operation.op === 'mark_success') {
+        store.markSuccess(operation.reservation);
+        body = null;
+      } else if (operation.op === 'mark_rate_limited') {
+        store.markRateLimited(operation.reservation, operation.cooldownMs);
+        body = null;
+      } else if (operation.op === 'mark_failure') {
+        store.markFailure(operation.reservation);
+        body = null;
+      } else if (operation.op === 'mark_invalid') {
+        store.markInvalid(operation.reservation);
+        body = null;
+      } else if (operation.op === 'recalibrate') {
+        store.recalibrate(operation.reservation, operation.hints);
+        body = null;
       } else {
         body = store.status(operation.accounts, operation.model);
       }

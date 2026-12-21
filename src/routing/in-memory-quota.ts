@@ -1,4 +1,4 @@
-import type { AccountLimits, ProviderAccount, QuotaReservation, QuotaStatus } from './types';
+import type { AccountLimits, QuotaAccount, QuotaHints, QuotaReservation, QuotaStatus } from './types';
 
 type CounterState = {
   requests: number[];
@@ -9,6 +9,10 @@ type CounterState = {
   failures: number;
   circuitOpenUntil: number | null;
   invalid: boolean;
+  remoteRemainingRequests?: number;
+  remoteRemainingTokens?: number;
+  remoteRequestsResetAt?: number;
+  remoteTokensResetAt?: number;
 };
 
 export type QuotaSnapshot = Record<string, CounterState>;
@@ -30,6 +34,14 @@ function clean(state: CounterState, now: number) {
   }
   if (state.cooldownUntil !== null && state.cooldownUntil <= now) state.cooldownUntil = null;
   if (state.circuitOpenUntil !== null && state.circuitOpenUntil <= now) state.circuitOpenUntil = null;
+  if (state.remoteRequestsResetAt !== undefined && state.remoteRequestsResetAt <= now) {
+    state.remoteRemainingRequests = undefined;
+    state.remoteRequestsResetAt = undefined;
+  }
+  if (state.remoteTokensResetAt !== undefined && state.remoteTokensResetAt <= now) {
+    state.remoteRemainingTokens = undefined;
+    state.remoteTokensResetAt = undefined;
+  }
 }
 
 function stateFor(snapshot: QuotaSnapshot, accountId: string, model: string, now: number): CounterState {
@@ -58,23 +70,30 @@ function limitMargin(used: number, limit: number | undefined) {
 }
 
 function availableMargin(state: CounterState, limits: AccountLimits | undefined) {
-  return Math.min(
+  const margins = [
     limitMargin(state.requests.length, limits?.rpm),
     limitMargin(state.rpd, limits?.rpd),
     limitMargin(state.tokens.reduce((sum, entry) => sum + entry.count, 0), limits?.tpm),
-  );
+  ];
+  if (limits?.rpm && state.remoteRemainingRequests !== undefined) {
+    margins.push(Math.max(0, state.remoteRemainingRequests / limits.rpm));
+  }
+  if (limits?.tpm && state.remoteRemainingTokens !== undefined) {
+    margins.push(Math.max(0, state.remoteRemainingTokens / limits.tpm));
+  }
+  return Math.min(...margins);
 }
 
 export class InMemoryQuotaStore {
   constructor(private readonly snapshot: QuotaSnapshot = {}) {}
 
   reserve(
-    accounts: ProviderAccount[],
+    accounts: QuotaAccount[],
     model: string,
     estimatedTokens: number,
     excluded: Set<string> = new Set(),
     now = Date.now(),
-  ): { account: ProviderAccount; reservation: QuotaReservation } | null {
+  ): { account: QuotaAccount; reservation: QuotaReservation } | null {
     const candidates = accounts
       .filter((account) => account.status !== 'disabled' && !excluded.has(account.id))
       .map((account) => ({ account, state: stateFor(this.snapshot, account.id, model, now) }))
@@ -84,7 +103,9 @@ export class InMemoryQuotaStore {
         return (
           (!limits?.rpm || state.requests.length < limits.rpm) &&
           (!limits?.rpd || state.rpd < limits.rpd) &&
-          (!limits?.tpm || state.tokens.reduce((sum, entry) => sum + entry.count, 0) + estimatedTokens <= limits.tpm)
+          (!limits?.tpm || state.tokens.reduce((sum, entry) => sum + entry.count, 0) + estimatedTokens <= limits.tpm) &&
+          (state.remoteRemainingRequests === undefined || state.remoteRemainingRequests > 0) &&
+          (state.remoteRemainingTokens === undefined || state.remoteRemainingTokens >= estimatedTokens)
         );
       })
       .sort((left, right) => availableMargin(right.state, right.account.limits) - availableMargin(left.state, left.account.limits));
@@ -130,7 +151,28 @@ export class InMemoryQuotaStore {
     if (state) state.invalid = true;
   }
 
-  status(accounts: ProviderAccount[], model: string, now = Date.now()): QuotaStatus[] {
+  recalibrate(reservation: QuotaReservation, hints: QuotaHints, now = Date.now()) {
+    const state = this.snapshot[key(reservation.accountId, reservation.model)];
+    if (!state) return;
+    const requestResetAt = hints.resetRequestsSeconds === undefined
+      ? undefined
+      : now + Math.max(0, hints.resetRequestsSeconds) * 1_000;
+    const tokenResetAt = hints.resetTokensSeconds === undefined
+      ? undefined
+      : now + Math.max(0, hints.resetTokensSeconds) * 1_000;
+    if (hints.remainingRequests !== undefined) state.remoteRemainingRequests = hints.remainingRequests;
+    if (hints.remainingTokens !== undefined) state.remoteRemainingTokens = hints.remainingTokens;
+    if (requestResetAt !== undefined) state.remoteRequestsResetAt = requestResetAt;
+    if (tokenResetAt !== undefined) state.remoteTokensResetAt = tokenResetAt;
+
+    const resetAt = [
+      hints.remainingRequests === 0 ? requestResetAt : undefined,
+      hints.remainingTokens === 0 ? tokenResetAt : undefined,
+    ].filter((value): value is number => value !== undefined);
+    if (resetAt.length > 0) state.cooldownUntil = Math.max(state.cooldownUntil ?? 0, ...resetAt);
+  }
+
+  status(accounts: QuotaAccount[], model: string, now = Date.now()): QuotaStatus[] {
     return accounts.map((account) => {
       const state = stateFor(this.snapshot, account.id, model, now);
       return {
